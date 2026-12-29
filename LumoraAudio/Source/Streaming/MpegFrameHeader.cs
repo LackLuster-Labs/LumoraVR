@@ -87,13 +87,7 @@ internal readonly struct MpegFrameHeader
             return false;
         switch ((bits >> 4) & 0xF)
         {
-            case 0:
-            case 4:
-            case 5:
-            case 6:
-            case 7:
-            case 8:
-            case 12:
+            case 0: case 4: case 5: case 6: case 7: case 8: case 12:
                 break;
             default:
                 return false;

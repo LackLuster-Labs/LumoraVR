@@ -304,9 +304,7 @@ internal sealed class PublishPage : WorldSheet
 
     private QuickWorldEntry Picture() => new()
     {
-        Key = "publish",
-        Name = string.IsNullOrWhiteSpace(_name) ? _saveName : _name,
-        PictureHash = _draftPicture ?? _info?.ThumbnailHash ?? _savePicture,
+        Key = "publish", Name = string.IsNullOrWhiteSpace(_name) ? _saveName : _name, PictureHash = _draftPicture ?? _info?.ThumbnailHash ?? _savePicture,
     };
 
     private bool CanTakeView => _world != null && ReferenceEquals(_world, Engine.Current?.WorldManager?.FocusedWorld);
@@ -324,19 +322,14 @@ internal sealed class PublishPage : WorldSheet
         Rows.AddRoot(new ListingTextField("name", LabelName) { Read = () => _name, Write = text => { _name = text ?? string.Empty; Reread(); }, MaxLength = DashTextField.WorldNameLength });
         Rows.AddRoot(new SheetArea("description", LabelDescription)
         {
-            Read = () => _description,
-            Write = text => _description = text ?? string.Empty,
-            Placeholder = DescriptionHint,
-            MaxLength = 2048,
-            Tall = 92f,
+            Read = () => _description, Write = text => _description = text ?? string.Empty, Placeholder = DescriptionHint, MaxLength = 2048, Tall = 92f,
         });
 
         // publishing is public by default, so the visibility row comes first
         Section("find", SectionFind);
         Rows.AddRoot(new ListingChoice("visibility", LabelVisibility)
         {
-            Options = new[] { Listed.Resolve(), Unlisted.Resolve(), Private.Resolve() },
-            Read = () => Array.IndexOf(Visibilities, _draftVisibility),
+            Options = new[] { Listed.Resolve(), Unlisted.Resolve(), Private.Resolve() }, Read = () => Array.IndexOf(Visibilities, _draftVisibility),
             Write = index => Pick(() => _draftVisibility = Visibilities[index]),
             DetailText = _draftVisibility == WorldVisibility.Listed ? ListedHint : _draftVisibility == WorldVisibility.Unlisted ? UnlistedHint : PrivateHint,
         });
@@ -352,25 +345,19 @@ internal sealed class PublishPage : WorldSheet
             Rows.AddRoot(new SheetPicks("tags", LabelTags) { Options = tags, Picked = _draftTags.Contains, Press = tag => Pick(() => ToggleTag(tag)) });
         Rows.AddRoot(new ListingTextField("owntag", TagField)
         {
-            Read = () => _freeTag,
-            Write = AddFreeTag,
-            Placeholder = MoreTagsHint.Resolve(),
-            MaxLength = WorldTags.MaxLength,
-            DetailText = TagFieldHint,
+            Read = () => _freeTag, Write = AddFreeTag, Placeholder = MoreTagsHint.Resolve(), MaxLength = WorldTags.MaxLength, DetailText = TagFieldHint,
         });
 
         Section("visit", SectionVisit);
         Rows.AddRoot(new ListingChoice("mode", LabelMode)
         {
             Options = Array.ConvertAll(Locks, mode => mode == null ? ModeNone.Resolve() : WorldsLocale.Mode(Enum.Parse<WorldMode>(mode)).Resolve()),
-            Read = () => Array.FindIndex(Locks, mode => string.Equals(mode, _draftMode, StringComparison.OrdinalIgnoreCase)),
-            Write = index => _draftMode = Locks[index],
+            Read = () => Array.FindIndex(Locks, mode => string.Equals(mode, _draftMode, StringComparison.OrdinalIgnoreCase)), Write = index => _draftMode = Locks[index],
             DetailText = ModeLockHint,
         });
         Rows.AddRoot(new ListingChoice("platform", LabelPlatform)
         {
-            Options = new[] { PlatformUnknown.Resolve(), PlatformStandalone.Resolve(), PlatformPc.Resolve() },
-            Read = () => Array.IndexOf(Platforms, _draftPlatform),
+            Options = new[] { PlatformUnknown.Resolve(), PlatformStandalone.Resolve(), PlatformPc.Resolve() }, Read = () => Array.IndexOf(Platforms, _draftPlatform),
             Write = index => _draftPlatform = Platforms[index],
         });
         var labels = new List<(string, string, string)>();
@@ -378,18 +365,13 @@ internal sealed class PublishPage : WorldSheet
             labels.Add((id, WorldBrowsingWords.Label(id), WorldBrowsingWords.LabelHint(id)));
         Rows.AddRoot(new SheetPicks("labels", LabelContent)
         {
-            Options = labels,
-            Picked = _draftLabels.Contains,
-            Press = id => Pick(() => ToggleLabel(id)),
+            Options = labels, Picked = _draftLabels.Contains, Press = id => Pick(() => ToggleLabel(id)),
             Detail = _draftLabels.Count == 0 ? ContentHint.Resolve() : string.Join(", ", _draftLabels.Select(WorldBrowsingWords.LabelHint)),
         });
         bool forced = MarkedMature;
         Rows.AddRoot(new ListingToggle("mature", Mature)
         {
-            Read = () => _draftMature || MarkedMature,
-            Write = value => _draftMature = value,
-            Interactable = !forced,
-            DetailText = forced ? MatureForced : MatureHint,
+            Read = () => _draftMature || MarkedMature, Write = value => _draftMature = value, Interactable = !forced, DetailText = forced ? MatureForced : MatureHint,
         });
         Rows.AddRoot(new ListingToggle("copies", Copies) { Read = () => _draftCopies, Write = value => _draftCopies = value, DetailText = CopiesHint });
     }

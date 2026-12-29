@@ -2123,7 +2123,6 @@ public class ContextMenuSystem : Component
         rootRect.OffsetMin.Value = new float2(-_edgeRadius, -_edgeRadius);
         rootRect.OffsetMax.Value = new float2(_edgeRadius, _edgeRadius);
         var canvas = _canvasSlot.AttachComponent<Canvas>();
-        canvas.FollowTextScale = true;
         // only the owner's pointers reach it, the overlay below only applies on the owner's machine
         canvas.Exclusive.Target = World.LocalUser;
         // SortingOrder wins the transparent sort, Overlay skips the depth test, or world geometry clips into the menu
@@ -2317,14 +2316,8 @@ public class ContextMenuSystem : Component
         var (rich, content) = LabelText(item);
         var built = new BuiltItem
         {
-            Item = item,
-            Arc = arc,
-            Button = button,
-            Marked = MarkedAs(item),
-            Choice = item.IsToggle && item.IsChoice,
-            On = item.IsToggle && item.IsToggled ? 1f : 0f,
-            Rich = rich,
-            Content = content,
+            Item = item, Arc = arc, Button = button, Marked = MarkedAs(item), Choice = item.IsToggle && item.IsChoice,
+            On = item.IsToggle && item.IsToggled ? 1f : 0f, Rich = rich, Content = content,
         };
         Colour(built);
         _builtItems.Add(built);

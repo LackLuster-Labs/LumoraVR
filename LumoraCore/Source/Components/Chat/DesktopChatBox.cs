@@ -367,7 +367,6 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         rootRect.OffsetMin.Value = new float2(CanvasWidth * -0.5f, CanvasHeight * -0.5f);
         rootRect.OffsetMax.Value = new float2(CanvasWidth * 0.5f, CanvasHeight * 0.5f);
         _canvas = _canvasSlot.AttachComponent<Canvas>();
-        _canvas.FollowTextScale = false;
 
         // glass pane only while open, shut each line gets its own card
         _glass = SettingsUI.Fill(_canvasSlot, "Glass");
@@ -717,13 +716,8 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             name.HitTarget.Value = false;
             _rows.Add(new Row
             {
-                Slot = slot,
-                Element = element,
-                Panel = panel,
-                Text = text,
-                NameRect = SettingsUI.Rect(name.Slot),
-                Name = name,
-                Link = ProfileLink.On(name),
+                Slot = slot, Element = element, Panel = panel, Text = text,
+                NameRect = SettingsUI.Rect(name.Slot), Name = name, Link = ProfileLink.On(name),
             });
         }
         return _rows[index];

@@ -40,7 +40,6 @@ internal static class CardFace
         rect.OffsetMax.Value = new float2(StartWidth * 0.5f, height * 0.5f);
 
         var canvas = slot.AttachComponent<Canvas>();
-        canvas.FollowTextScale = true;
         canvas.SizeCollider.Value = true;
         // in userspace the dash and its panels draw past the depth buffer over anything world-kind so a card made
         // there

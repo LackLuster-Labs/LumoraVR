@@ -83,7 +83,7 @@ public partial class NoticeOverlay : CanvasLayer
         if (window.X <= 0f || window.Y <= 0f)
             return;
         float design = SteamDeckPlatform.IsSteamDeck ? HandheldDesignHeight : DesignHeight;
-        float scale = Mathf.Clamp(window.Y / design, 0.3f, 3f) * Lumora.Core.EngineSettings.TextScale;
+        float scale = Mathf.Clamp(window.Y / design, 0.3f, 3f);
         var canvas = notices.CanvasSize;
         float lift = Lumora.Core.Input.KeyboardLift.Share * window.Y;
         float availableHeight = MathF.Max(1f, window.Y - lift);

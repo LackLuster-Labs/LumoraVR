@@ -110,13 +110,8 @@ public sealed class FluidSoftBodyGather
                                 MathF.Max(slot.GlobalVectorToLocal(new float3(0f, r, 0f)).Length, slot.GlobalVectorToLocal(new float3(0f, 0f, r)).Length));
                         half = new float3(r);
                     }
-                    block.Commands.Add(new FluidGpuCommand
-                    {
-                        Op = (uint)FluidGpuOp.WakeBox,
-                        System = (uint)s,
-                        A = new float4(center, 0f),
-                        B = new float4(half, 0f)
-                    });
+                    block.Commands.Add(new FluidGpuCommand { Op = (uint)FluidGpuOp.WakeBox, System = (uint)s,
+                        A = new float4(center, 0f), B = new float4(half, 0f) });
                 }
             }
         }

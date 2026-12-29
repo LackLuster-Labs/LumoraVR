@@ -34,7 +34,6 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
 
     public override void Destroy(bool destroyingWorld)
     {
-        StopFading();
         Unlisten(this);
         if (Owner != null)
             Owner.LocalShadow = null;
@@ -262,12 +261,8 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
 
         var light = PlatformNode;
         if (light == null) return;
-        bool fresh = !ReferenceEquals(_appliedNode, light);
-        if (fresh)
-        {
-            StopFading();
+        if (!ReferenceEquals(_appliedNode, light))
             ForgetApplied(light);
-        }
         _writes.Bump();
 
         // zero turn = a light saved before the offset existed, straight along the slot
@@ -281,6 +276,11 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
 
         var c = Owner.LightColor.Value;
         var color = new Color(c.r, c.g, c.b, c.a);
+        if (_appliedColor != color)
+        {
+            _appliedColor = color;
+            light.LightColor = color;
+        }
         // godot fades as window(d / range) * d^-decay. with decay 1 and energy scaled by 0.08 * range it stays within
         // a few percent of 1 / (1 + 25 x^2) from a tenth of the range out, x = d / range, only brighter right beside
         // the lamp -xlinka
@@ -288,7 +288,8 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
         float energy = inverse
             ? Owner.Intensity.Value * 0.08f * System.Math.Max(Owner.Range.Value, 0f)
             : Owner.Intensity.Value;
-        SetLighting(light, color, energy, Owner.Enabled.Value, fresh);
+        if (Changed(ref _appliedEnergy, energy))
+            light.LightEnergy = energy;
         float falloff = inverse ? 1f : NormalizedFalloff;
 
         bool sun = light is DirectionalLight3D;
@@ -373,8 +374,7 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
         var bakedLight = BakedLight.For(Owner);
         bool hasBake = bakedLight is { IsDestroyed: false, HasBake: true }
             && (bakedLight.Light.Target == null || bakedLight.Light.Target == Owner);
-        var bakeMode = hasBake ? bakedLight!.Mode.Value switch
-        {
+        var bakeMode = hasBake ? bakedLight!.Mode.Value switch {
             BakedLightMode.Static => Light3D.BakeMode.Static,
             BakedLightMode.Indirect => Light3D.BakeMode.Dynamic,
             _ => Light3D.BakeMode.Disabled,
@@ -417,93 +417,8 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
             light.ShadowBias = Owner.ShadowBias.Value;
         if (Changed(ref _appliedNormalBias, Owner.ShadowNormalBias.Value))
             light.ShadowNormalBias = Owner.ShadowNormalBias.Value;
-    }
-
-    // Only animated lights need per-frame work. Keep authored values untouched, including on a host.
-    private static readonly System.Collections.Generic.List<LightHook> Fading = new();
-    private int _fadeIndex = -1;
-    private Color _targetColor;
-    private float _targetEnergy;
-    private bool _targetVisible;
-
-    private void SetLighting(Light3D light, Color color, float energy, bool visible, bool fresh)
-    {
-        _targetColor = color;
-        _targetEnergy = energy;
-        _targetVisible = visible;
-        if (!EngineSettings.ReduceFlashing)
-        {
-            StopFading();
-            WriteLighting(light, color, energy, visible);
-            return;
-        }
-
-        // Start new and re-enabled lights dark, even if the inactive node retained full energy.
-        if (fresh || _appliedVisible == 0)
-            WriteLighting(light, color, 0f, visible);
-        if (_fadeIndex >= 0 || (_appliedColor == color && _appliedEnergy == energy && _appliedVisible == (visible ? 1 : 0)))
-            return;
-        _fadeIndex = Fading.Count;
-        Fading.Add(this);
-    }
-
-    private void WriteLighting(Light3D light, Color color, float energy, bool visible)
-    {
-        if (_appliedColor != color)
-        {
-            _appliedColor = color;
-            light.LightColor = color;
-        }
-        if (Changed(ref _appliedEnergy, energy))
-            light.LightEnergy = energy;
-        if (Changed(ref _appliedVisible, visible ? 1 : 0))
-            light.Visible = visible;
-    }
-
-    private void StopFading()
-    {
-        if (_fadeIndex < 0) return;
-        var last = Fading[^1];
-        Fading[_fadeIndex] = last;
-        last._fadeIndex = _fadeIndex;
-        Fading.RemoveAt(Fading.Count - 1);
-        _fadeIndex = -1;
-    }
-
-    public static void AdvanceLightFades(double delta)
-    {
-        if (Fading.Count == 0) return;
-        // Limit the step after stalls so a single slow frame cannot skip a transition.
-        float dt = (float)System.Math.Clamp(delta, 0.0, 0.05);
-        float blend = 1f - MathF.Exp(-dt / 0.18f);
-        float rise = MathF.Exp(dt * 8f) - 1f;
-        for (int i = Fading.Count - 1; i >= 0; --i)
-        {
-            var hook = Fading[i];
-            if (!GodotObject.IsInstanceValid(hook._appliedNode) || hook.AdvanceFade(blend, rise))
-                hook.StopFading();
-        }
-    }
-
-    private bool AdvanceFade(float blend, float rise)
-    {
-        if (EngineSettings.ReduceFlashing)
-        {
-            float goal = _targetVisible ? _targetEnergy : 0f;
-            float change = (goal - _appliedEnergy) * blend;
-            // A single frame at extreme HDR intensity should not punch through the low-pass filter.
-            float limit = (MathF.Abs(_appliedEnergy) + 0.25f) * rise;
-            float energy = _appliedEnergy + System.Math.Clamp(change, -limit, limit);
-            var color = _appliedColor.Lerp(_targetColor, blend);
-            if (MathF.Abs(goal - energy) > 0.001f * MathF.Max(1f, MathF.Abs(goal))
-                || !color.IsEqualApprox(_targetColor))
-            {
-                WriteLighting(_appliedNode!, color, energy, true);
-                return false;
-            }
-        }
-        WriteLighting(_appliedNode!, _targetColor, _targetEnergy, _targetVisible);
-        return true;
+        if (Changed(ref _appliedVisible, Owner.Enabled.Value ? 1 : 0))
+            light.Visible = Owner.Enabled.Value;
     }
 
     // zero fade length is off but godot needs light fading on just to fade the shadow, so shove the light fade start out of reach - xlinka

@@ -110,12 +110,7 @@ public sealed class DigitigradeLeg
             var toe = ContinuingChild(toes, restPosition(toes), restPosition, isBone, forward);
             var forced = new DigitigradeLeg
             {
-                Kind = ChainKind.Forced,
-                Thigh = hip,
-                Knee = knee,
-                Hock = foot,
-                Ball = toes,
-                Toe = toe,
+                Kind = ChainKind.Forced, Thigh = hip, Knee = knee, Hock = foot, Ball = toes, Toe = toe,
             };
             AddBetween(forced.OwnBones, toes, foot);
             if (toe != null)
@@ -152,12 +147,7 @@ public sealed class DigitigradeLeg
             return null;
         return new DigitigradeLeg
         {
-            Kind = kind,
-            Thigh = thigh,
-            Knee = knee,
-            Hock = hock,
-            Ball = ball,
-            Toe = toe,
+            Kind = kind, Thigh = thigh, Knee = knee, Hock = hock, Ball = ball, Toe = toe,
             HockLift = lift / leg,
             HockBehind = behind / MathF.Max(kneeToBall.Length, 1e-6f),
             MetatarsalShare = meta / leg,

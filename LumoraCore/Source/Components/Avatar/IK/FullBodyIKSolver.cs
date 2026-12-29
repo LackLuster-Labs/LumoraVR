@@ -55,7 +55,7 @@ public sealed class FullBodyIKSolver
 
     // --- tunables, driven from the component's sync values ---
     public float ShoulderWeight = 1f / 3f; // shoulder limits in radians before weighting with mirrored left/right yaw
-                                           // forward and upward reach allow more swing than backward or downward reach - xlinka
+// forward and upward reach allow more swing than backward or downward reach - xlinka
     public float ShoulderYawForward = 0.873f; // ~50 deg, aimed this far forward/across for a reach
     public float ShoulderYawBack = 0.349f;    // ~20 deg, and only this far back
     public float ShoulderPitchUp = 1.309f;    // ~75 deg, aimed this far up for a high reach
@@ -1454,13 +1454,8 @@ public sealed class FullBodyIKSolver
         bend.y = MathF.Max(bend.y, floor.Value);
         return new Target
         {
-            Valid = true,
-            Position = position,
-            Rotation = Gr(foot),
-            PositionWeight = 1f,
-            RotationWeight = 1f,
-            HasBendGoal = true,
-            BendGoal = bend,
+            Valid = true, Position = position, Rotation = Gr(foot),
+            PositionWeight = 1f, RotationWeight = 1f, HasBendGoal = true, BendGoal = bend,
         };
     }
 

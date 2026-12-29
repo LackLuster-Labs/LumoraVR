@@ -9,5 +9,4 @@ using Lumora.Core.Math;
 using Lumora.Core.Security;
 
 namespace Lumora.Core.Components;
-
 public enum LightmapEncoding { Linear, RGBM, DoubleLdr }

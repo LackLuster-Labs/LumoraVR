@@ -548,8 +548,6 @@ public sealed class ChatBubble : Component
             float top = plate?.GetComponent<AboveUserHead>() is { IsDestroyed: false } reader ? reader.HeadTopOf(bone) : anchor.y;
             top = System.MathF.Max(top, head.GlobalPosition.y + EyesToCrown * size);
             corner = new float3(anchor.x, top + Lift * size, anchor.z);
-            // With a visible plate its global scale already includes the viewer's preference.
-            size *= EngineSettings.TextScale;
         }
 
         float distance = (viewer - corner).Length;

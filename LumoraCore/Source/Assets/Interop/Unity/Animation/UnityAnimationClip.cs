@@ -385,11 +385,7 @@ public sealed class UnityAnimationClip
     {
         var clip = new UnityAnimationClip
         {
-            Name = Name,
-            Length = Length,
-            Loop = Loop,
-            AdditiveReferenceTime = AdditiveReferenceTime,
-            AdditiveReferenceClip = AdditiveReferenceClip,
+            Name = Name, Length = Length, Loop = Loop, AdditiveReferenceTime = AdditiveReferenceTime, AdditiveReferenceClip = AdditiveReferenceClip,
             Level = Level,
         };
         T? Moved<T>(T curve, T copy) where T : Curve

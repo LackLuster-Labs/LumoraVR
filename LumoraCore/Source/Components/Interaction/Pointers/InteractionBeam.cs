@@ -1787,7 +1787,7 @@ public sealed class InteractionBeam : Component
 
             _cursorSlot.GlobalRotation = SafeLookRotation(toView, viewUp);
         }
-        float cursorScale = MathF.Max(0.35f * VisualScale(), pointDistance) * 0.6f * EngineSettings.CursorScale;
+        float cursorScale = MathF.Max(0.35f * VisualScale(), pointDistance) * 0.6f;
         _cursorSlot.LocalScale.Value = float3.One * cursorScale;
 
         if (_cursorRootSlot != null)

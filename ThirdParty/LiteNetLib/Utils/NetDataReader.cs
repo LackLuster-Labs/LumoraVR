@@ -128,12 +128,12 @@ namespace LiteNetLib.Utils
         public void Get(out char result) => result = GetChar();
         public void Get(out ushort result) => result = GetUShort();
         public void Get(out short result) => result = GetShort();
-        public void Get(out ulong result) => result = GetULong();
+        public void Get(out ulong result) =>  result = GetULong();
         public void Get(out long result) => result = GetLong();
         public void Get(out uint result) => result = GetUInt();
         public void Get(out int result) => result = GetInt();
         public void Get(out double result) => result = GetDouble();
-        public void Get(out float result) => result = GetFloat();
+        public void Get(out float result) =>  result = GetFloat();
         public void Get(out string result) => result = GetString();
         public void Get(out string result, int maxLength) => result = GetString(maxLength);
         public void Get(out Guid result) => result = GetGuid();
@@ -562,8 +562,7 @@ namespace LiteNetLib.Utils
 
         public bool TryGetStringArray(out string[] result)
         {
-            if (!TryGetUShort(out ushort strArrayLength))
-            {
+            if (!TryGetUShort(out ushort strArrayLength)) {
                 result = null;
                 return false;
             }

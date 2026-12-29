@@ -79,8 +79,7 @@ internal sealed class HostAsPage : WorldSheet
 
     private QuickWorldEntry Picture() => _info != null ? QuickWorldEntry.FromWorld(_info) : new QuickWorldEntry
     {
-        Key = "hostas",
-        Name = _target?.Name ?? string.Empty,
+        Key = "hostas", Name = _target?.Name ?? string.Empty,
         PictureHash = _target?.PictureHash ?? PublishedWorldLookup.Read(_target?.WorldId ?? string.Empty)?.World?.ThumbnailHash,
     };
 
@@ -90,16 +89,11 @@ internal sealed class HostAsPage : WorldSheet
         Rows.AddRoot(new SheetPicture("picture", LocaleText.Empty) { Read = Picture, Detail = _facts });
         Rows.AddRoot(new ListingTextField("name", LabelName)
         {
-            Read = () => _name,
-            Write = text => _name = text ?? string.Empty,
-            Placeholder = _target?.Name ?? string.Empty,
-            MaxLength = DashTextField.WorldNameLength,
+            Read = () => _name, Write = text => _name = text ?? string.Empty, Placeholder = _target?.Name ?? string.Empty, MaxLength = DashTextField.WorldNameLength,
         });
         Rows.AddRoot(new ListingChoice("mode", LabelMode)
         {
-            Options = Array.ConvertAll(Modes, m => WorldsLocale.Mode(m).Resolve()),
-            Read = () => Array.IndexOf(Modes, _mode),
-            Write = index => PickMode(Modes[index]),
+            Options = Array.ConvertAll(Modes, m => WorldsLocale.Mode(m).Resolve()), Read = () => Array.IndexOf(Modes, _mode), Write = index => PickMode(Modes[index]),
             Interactable = _lockedTo == null,
             DetailText = _lockedTo is { } locked ? Locked(WorldsLocale.Mode(locked).Resolve()) : WorldsLocale.ModeHint(_mode),
         });

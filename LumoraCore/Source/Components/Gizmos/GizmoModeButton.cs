@@ -30,13 +30,8 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
 
     public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
-        Name = Mode.Value switch
-        {
-            0 => "Move",
-            1 => "Rotate",
-            2 => "Scale",
-            _ => IsSelected ? "Local axes, switch to world" : "World axes, switch to local"
-        },
+        Name = Mode.Value switch { 0 => "Move", 1 => "Rotate", 2 => "Scale",
+            _ => IsSelected ? "Local axes, switch to world" : "World axes, switch to local" },
         Cursor = LaserCursor.Default,
     };
 

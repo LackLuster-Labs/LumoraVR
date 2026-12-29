@@ -899,8 +899,7 @@ public sealed class AvatarStudio : Component
     [SyncMethod] private void OnHeadRight(Button button, UIInteractionContext context) => AlignHeadAxis(forward: false, up: false, right: true);
     [SyncMethod] private void OnHands(Button button, UIInteractionContext context) => AlignHands();
     [SyncMethod] private void OnBody(Button button, UIInteractionContext context) => AlignBody();
-    [SyncMethod]
-    private void OnFitPelvis(Button button, UIInteractionContext context)
+    [SyncMethod] private void OnFitPelvis(Button button, UIInteractionContext context)
     {
         var rig = RequireRig();
         var avatar = rig == null ? null : ResolveAvatarRoot(rig);

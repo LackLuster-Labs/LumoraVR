@@ -296,24 +296,14 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     {
         var b = new Builtins
         {
-            IsLocal = runtime.Parameter("IsLocal"),
-            Voice = runtime.Parameter("Voice"),
-            Viseme = runtime.Parameter("Viseme"),
-            GestureLeft = runtime.Parameter("GestureLeft"),
-            GestureRight = runtime.Parameter("GestureRight"),
-            GestureLeftWeight = runtime.Parameter("GestureLeftWeight"),
-            GestureRightWeight = runtime.Parameter("GestureRightWeight"),
-            Afk = runtime.Parameter("AFK"),
-            MuteSelf = runtime.Parameter("MuteSelf"),
-            IsAnimatorEnabled = runtime.Parameter("IsAnimatorEnabled"),
-            ScaleFactor = runtime.Parameter("ScaleFactor"),
-            ScaleFactorInverse = runtime.Parameter("ScaleFactorInverse"),
-            ScaleModified = runtime.Parameter("ScaleModified"),
-            EyeHeightMeters = runtime.Parameter("EyeHeightAsMeters"),
-            EyeHeightPercent = runtime.Parameter("EyeHeightAsPercent"),
-            VelocityMagnitude = runtime.Parameter("VelocityMagnitude"),
-            AvatarVersion = runtime.Parameter("AvatarVersion"),
-            Friend = runtime.Parameter("IsOnFriendsList"),
+            IsLocal = runtime.Parameter("IsLocal"), Voice = runtime.Parameter("Voice"), Viseme = runtime.Parameter("Viseme"),
+            GestureLeft = runtime.Parameter("GestureLeft"), GestureRight = runtime.Parameter("GestureRight"),
+            GestureLeftWeight = runtime.Parameter("GestureLeftWeight"), GestureRightWeight = runtime.Parameter("GestureRightWeight"),
+            Afk = runtime.Parameter("AFK"), MuteSelf = runtime.Parameter("MuteSelf"), IsAnimatorEnabled = runtime.Parameter("IsAnimatorEnabled"),
+            ScaleFactor = runtime.Parameter("ScaleFactor"), ScaleFactorInverse = runtime.Parameter("ScaleFactorInverse"),
+            ScaleModified = runtime.Parameter("ScaleModified"), EyeHeightMeters = runtime.Parameter("EyeHeightAsMeters"),
+            EyeHeightPercent = runtime.Parameter("EyeHeightAsPercent"), VelocityMagnitude = runtime.Parameter("VelocityMagnitude"),
+            AvatarVersion = runtime.Parameter("AvatarVersion"), Friend = runtime.Parameter("IsOnFriendsList"),
             Motion = new int[MotionNames.Length],
         };
         for (int i = 0; i < MotionNames.Length; i++)
@@ -336,9 +326,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             int index = p == null ? -1 : runtime.Parameter(p.Parameter.Value ?? "");
             inputs[i] = new Input
             {
-                Source = index >= 0 ? p : null,
-                Parameter = index,
-                Fed = p?.IsFed == true || p?.OverrideInput.Value == true,
+                Source = index >= 0 ? p : null, Parameter = index, Fed = p?.IsFed == true || p?.OverrideInput.Value == true,
                 Trigger = index >= 0 && runtime.Graph.ParameterTypes[index] == UnityAnimatorController.ParameterType.Trigger,
                 Last = i < _inputs.Length && _inputs[i].Source == p ? _inputs[i].Last : float.NaN,
             };
@@ -1003,18 +991,18 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             {
                 case ImportedAnimatorChannel.Color:
                 case ImportedAnimatorChannel.Vector:
-                    {
-                        var channels = new int[4];
-                        string[] names = { "r", "g", "b", "a" }, alternate = { "x", "y", "z", "w" };
-                        for (int c = 0; c < 4; c++)
-                            channels[c] = index.TryGetValue(key with { Attribute = key.Attribute + "." + names[c] }, out int at)
-                                || index.TryGetValue(key with { Attribute = key.Attribute + "." + alternate[c] }, out at) ? at : -1;
-                        if (channels[0] < 0 && index.TryGetValue(key, out int single))
-                            channels[0] = single;
-                        output.Channels = channels;
-                        foreach (int c in channels) Reads(c, i);
-                        break;
-                    }
+                {
+                    var channels = new int[4];
+                    string[] names = { "r", "g", "b", "a" }, alternate = { "x", "y", "z", "w" };
+                    for (int c = 0; c < 4; c++)
+                        channels[c] = index.TryGetValue(key with { Attribute = key.Attribute + "." + names[c] }, out int at)
+                            || index.TryGetValue(key with { Attribute = key.Attribute + "." + alternate[c] }, out at) ? at : -1;
+                    if (channels[0] < 0 && index.TryGetValue(key, out int single))
+                        channels[0] = single;
+                    output.Channels = channels;
+                    foreach (int c in channels) Reads(c, i);
+                    break;
+                }
                 case ImportedAnimatorChannel.Position:
                 case ImportedAnimatorChannel.Scale:
                 case ImportedAnimatorChannel.Rotation:
@@ -1105,30 +1093,30 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
                 return;
             case ImportedAnimatorChannel.Color:
             case ImportedAnimatorChannel.Vector:
-                {
-                    var channels = output.Channels;
-                    if (channels == null)
-                        return;
-                    value = rest;
-                    for (int c = 0; c < 4; c++)
-                        if (channels[c] >= 0)
-                            value[c] = runtime.Value(channels[c], new float4(rest[c], 0, 0, 0)).x;
-                    break;
-                }
+            {
+                var channels = output.Channels;
+                if (channels == null)
+                    return;
+                value = rest;
+                for (int c = 0; c < 4; c++)
+                    if (channels[c] >= 0)
+                        value[c] = runtime.Value(channels[c], new float4(rest[c], 0, 0, 0)).x;
+                break;
+            }
             case ImportedAnimatorChannel.Position:
-                {
-                    if (b < 0) return;
-                    var v = runtime.Value(b, new float4(-rest.x * unit, rest.y * unit, rest.z * unit, 0));
-                    value = new float4(-v.x / unit, v.y / unit, v.z / unit, 0);
-                    break;
-                }
+            {
+                if (b < 0) return;
+                var v = runtime.Value(b, new float4(-rest.x * unit, rest.y * unit, rest.z * unit, 0));
+                value = new float4(-v.x / unit, v.y / unit, v.z / unit, 0);
+                break;
+            }
             case ImportedAnimatorChannel.Rotation:
-                {
-                    if (b < 0) return;
-                    var q = runtime.Rotation(b, new floatQ(rest.x, -rest.y, -rest.z, rest.w));
-                    value = new float4(q.x, -q.y, -q.z, q.w);
-                    break;
-                }
+            {
+                if (b < 0) return;
+                var q = runtime.Rotation(b, new floatQ(rest.x, -rest.y, -rest.z, rest.w));
+                value = new float4(q.x, -q.y, -q.z, q.w);
+                break;
+            }
             default:
                 if (b < 0) return;
                 value = runtime.Value(b, rest);

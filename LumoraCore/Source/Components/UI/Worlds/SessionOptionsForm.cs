@@ -158,43 +158,29 @@ internal sealed class SessionOptionsForm
                 (labels[i], hints[i]) = (AccessLabels.Label(_levels[i]).Resolve(), AccessLabels.Hint(_levels[i], false).Resolve());
             _accessRow = rows.AddRoot(new ListingDropdown("access", LabelAccess)
             {
-                Options = labels,
-                OptionDetails = hints,
-                Read = () => _levels.IndexOf(Access),
-                Write = index => Pick(() => Access = _levels[index]),
+                Options = labels, OptionDetails = hints, Read = () => _levels.IndexOf(Access), Write = index => Pick(() => Access = _levels[index]),
             });
         }
         rows.AddRoot(new ListingSlider("max", LabelMax)
         {
-            Min = MinUsers,
-            Max = MostUsers,
-            Step = 1f,
-            Read = () => MaxUsers,
-            Write = value => MaxUsers = (int)MathF.Round(value),
-            Format = value => ((int)value).ToString(),
+            Min = MinUsers, Max = MostUsers, Step = 1f, Read = () => MaxUsers, Write = value => MaxUsers = (int)MathF.Round(value), Format = value => ((int)value).ToString(),
         });
         _matureRow = rows.AddRoot(new ListingToggle("mature", MatureLabel) { Read = () => _mature || _matureLocked, Write = value => _mature = value });
 
         rows.AddRoot(new ListingHeader("h.listing", SectionListing));
         rows.AddRoot(new SheetArea("about", LabelDescription)
         {
-            Read = () => _description,
-            Write = text => _description = text ?? string.Empty,
-            Placeholder = DescriptionHint,
-            MaxLength = DescriptionLength,
-            Tall = 54f,
+            Read = () => _description, Write = text => _description = text ?? string.Empty, Placeholder = DescriptionHint, MaxLength = DescriptionLength, Tall = 54f,
         });
         rows.AddRoot(new ListingDropdown("language", LabelLanguage)
         {
             Options = _languages.ConvertAll(code => code.Length == 0 ? NotSaid.Resolve() : WorldBrowsingWords.Language(code)),
-            Read = () => _languages.IndexOf(Language),
-            Write = index => Pick(() => Language = _languages[index]),
+            Read = () => _languages.IndexOf(Language), Write = index => Pick(() => Language = _languages[index]),
         });
         rows.AddRoot(new ListingDropdown("category", LabelCategory)
         {
             Options = _categories.ConvertAll(id => id.Length == 0 ? NotSaid.Resolve() : WorldBrowsingWords.Category(id)),
-            Read = () => _categories.IndexOf(Category),
-            Write = index => Pick(() => Category = _categories[index]),
+            Read = () => _categories.IndexOf(Category), Write = index => Pick(() => Category = _categories[index]),
         });
         var moods = new List<(string, string, string)>();
         foreach (var id in SessionMoods.All)
@@ -204,9 +190,7 @@ internal sealed class SessionOptionsForm
         rows.AddRoot(new ListingHeader("h.place", SectionPlace));
         _regionRow = rows.AddRoot(new ListingDropdown("region", LabelRegion)
         {
-            Options = Array.Empty<string>(),
-            Read = () => _regions.IndexOf(Region),
-            Write = index => Pick(() => Region = _regions[index]),
+            Options = Array.Empty<string>(), Read = () => _regions.IndexOf(Region), Write = index => Pick(() => Region = _regions[index]),
         });
         rows.AddRoot(new ListingAction("reset", ResetLabel) { DetailText = ResetHint, ButtonLabel = ResetWord, Invoke = ResetChoices });
         ReadRegions();

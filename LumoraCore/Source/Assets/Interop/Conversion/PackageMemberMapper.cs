@@ -90,10 +90,7 @@ public static partial class PackageMemberMapper
             // each half only drives where the package linked it, a turn-only one must not also pull its slot to the user
             ["PlaceAtUser"] = new(StringComparer.Ordinal)
             {
-                ["TargetPositionOffset"] = "Offset",
-                ["PositionDrive"] = "Position",
-                ["RotationDrive"] = "Rotation",
-                ["TargetUser"] = "User",
+                ["TargetPositionOffset"] = "Offset", ["PositionDrive"] = "Position", ["RotationDrive"] = "Rotation", ["TargetUser"] = "User",
             },
 
             ["Text"] = new(StringComparer.Ordinal) { ["ParseRichText"] = "RichText" },

@@ -87,12 +87,8 @@ public static class UnityModularAvatarPlan
             }
             var item = new Item
             {
-                Part = part,
-                Path = path,
-                Type = type,
-                Parameter = Parameter(candidate, part, control),
-                Value = control?["value"]?.Float(1f) ?? 1f,
-                IsDefault = (part.Doc["isDefault"]?.Int() ?? 0) != 0,
+                Part = part, Path = path, Type = type, Parameter = Parameter(candidate, part, control),
+                Value = control?["value"]?.Float(1f) ?? 1f, IsDefault = (part.Doc["isDefault"]?.Int() ?? 0) != 0,
             };
             if (type == (int)UnityExpressionMenu.ControlType.Radial && control?["subParameters"] is UnitySeq { Items.Count: > 0 } sub)
                 item.Parameter = Renamed(candidate, part.Node, sub.Items[0]["name"]?.Text ?? "");
@@ -135,11 +131,8 @@ public static class UnityModularAvatarPlan
     {
         var stick = new UnityExpressionMenu.Control
         {
-            Name = UnityExpressionMenu.CleanName(item.Path),
-            Type = (UnityExpressionMenu.ControlType)item.Type,
-            Parameter = item.Parameter,
-            Value = item.Value,
-            Icon = control?["icon"]?.Ref.Guid,
+            Name = UnityExpressionMenu.CleanName(item.Path), Type = (UnityExpressionMenu.ControlType)item.Type, Parameter = item.Parameter,
+            Value = item.Value, Icon = control?["icon"]?.Ref.Guid,
         };
         if (control?["subParameters"] is UnitySeq subs)
             foreach (var p in subs.Items)

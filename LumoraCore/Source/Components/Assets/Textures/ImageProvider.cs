@@ -129,8 +129,7 @@ public class ImageProvider : StaticAssetProvider<TextureAsset>, ICustomInspector
             EffectiveMaxSize,
             AllowCompression.Value && !icon ? TextureCompressionKind.Block : TextureCompressionKind.None,
             Profile.Value,
-            Filter.Value)
-        { BundledIcon = icon };
+            Filter.Value) { BundledIcon = icon };
     }
 
     // lumora and local addresses stay the key unresolved, variants, sidecar and ladder are filed under those

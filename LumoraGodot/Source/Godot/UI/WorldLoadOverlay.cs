@@ -66,7 +66,7 @@ public partial class WorldLoadOverlay : CanvasLayer
         _stack.Size = new Vector2(Width, _stack.GetCombinedMinimumSize().Y);
         float availableHeight = MathF.Max(1f, window.Y * (1f - Lumora.Core.Input.KeyboardLift.Share));
         float design = SteamDeckPlatform.IsSteamDeck ? 800f : 1080f;
-        float scale = Mathf.Clamp(window.Y / design, 0.3f, 3f) * Lumora.Core.EngineSettings.TextScale;
+        float scale = Mathf.Clamp(window.Y / design, 0.3f, 3f);
         scale = MathF.Min(scale, MathF.Min(window.X / (Width + Margin * 2f),
             availableHeight / (_stack.Size.Y + Margin * 2f)));
         var size = _stack.Size * scale;

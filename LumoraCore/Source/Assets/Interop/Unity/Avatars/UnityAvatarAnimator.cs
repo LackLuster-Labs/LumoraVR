@@ -138,13 +138,7 @@ public static partial class UnityAvatarBuilder
 
         private static string PlayableName(int playable) => playable switch
         {
-            0 => "base",
-            2 => "additive",
-            3 => "gesture",
-            4 => "action",
-            5 => "FX",
-            UnityAnimatorController.SittingPlayable => "sitting",
-            _ => "other",
+            0 => "base", 2 => "additive", 3 => "gesture", 4 => "action", 5 => "FX", UnityAnimatorController.SittingPlayable => "sitting", _ => "other",
         };
 
         // one input per non built-in parameter the animator reads. inputs already under the avatar from bone chains
@@ -314,28 +308,28 @@ public static partial class UnityAvatarBuilder
                         bound += Bind(key, ImportedAnimatorChannel.Boolean, slot.ActiveSelf) ? 1 : 0;
                         break;
                     case Target.Enabled:
+                    {
+                        bool any = false;
+                        foreach (var component in EnabledTargets(slot, key).ToList())
                         {
-                            bool any = false;
-                            foreach (var component in EnabledTargets(slot, key).ToList())
+                            // switching off a constraint over an animated bone hands the bone back to the animation,
+                            // so the on switch drives how fully it holds and the bone plays its rest while it is off
+                            if (component is TransformConstraint gate && restFed.Contains(gate) && key.Attribute is "IsActive" or "m_Active" or "m_IsContraintActive")
                             {
-                                // switching off a constraint over an animated bone hands the bone back to the animation,
-                                // so the on switch drives how fully it holds and the bone plays its rest while it is off
-                                if (component is TransformConstraint gate && restFed.Contains(gate) && key.Attribute is "IsActive" or "m_Active" or "m_IsContraintActive")
+                                if (_constraintDocs.TryGetValue(gate, out var authored))
                                 {
-                                    if (_constraintDocs.TryGetValue(gate, out var authored))
-                                    {
-                                        gate.Enabled.Value = (authored["m_Enabled"]?.Int(1) ?? 1) != 0;
-                                        gate.Active.Value = ((authored["IsActive"] ?? authored["m_Active"] ?? authored["m_IsContraintActive"])?.Int(1) ?? 1) != 0 ? 1f : 0f;
-                                    }
-                                    any |= Bind(key, ImportedAnimatorChannel.Number, gate.Active);
-                                    continue;
+                                    gate.Enabled.Value = (authored["m_Enabled"]?.Int(1) ?? 1) != 0;
+                                    gate.Active.Value = ((authored["IsActive"] ?? authored["m_Active"] ?? authored["m_IsContraintActive"])?.Int(1) ?? 1) != 0 ? 1f : 0f;
                                 }
-                                any |= Bind(key, ImportedAnimatorChannel.Boolean, component.Enabled);
+                                any |= Bind(key, ImportedAnimatorChannel.Number, gate.Active);
+                                continue;
                             }
-                            if (any) bound++;
-                            else Skip(key.ClassId == 114 ? "switches of scripts that do not come across" : "switches of other components");
-                            break;
+                            any |= Bind(key, ImportedAnimatorChannel.Boolean, component.Enabled);
                         }
+                        if (any) bound++;
+                        else Skip(key.ClassId == 114 ? "switches of scripts that do not come across" : "switches of other components");
+                        break;
+                    }
                     case Target.ConstraintWeight:
                     case Target.ConstraintSource:
                         if (ConstraintField(slot, key, Classify(key)) is { } field)

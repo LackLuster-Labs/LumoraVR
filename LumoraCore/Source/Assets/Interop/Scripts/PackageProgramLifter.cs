@@ -119,41 +119,17 @@ public sealed partial class PackageProgramLifter
 
     private static readonly Dictionary<string, string> Primitives = new(StringComparer.Ordinal)
     {
-        ["SystemInt32"] = "System.Int32",
-        ["SystemUInt32"] = "System.UInt32",
-        ["SystemInt16"] = "System.Int16",
-        ["SystemUInt16"] = "System.UInt16",
-        ["SystemByte"] = "System.Byte",
-        ["SystemSByte"] = "System.SByte",
-        ["SystemInt64"] = "System.Int64",
-        ["SystemUInt64"] = "System.UInt64",
-        ["SystemSingle"] = "System.Single",
-        ["SystemDouble"] = "System.Double",
-        ["SystemBoolean"] = "System.Boolean",
-        ["SystemString"] = "System.String",
-        ["SystemChar"] = "System.Char",
-        ["SystemObject"] = "System.Object",
-        ["SystemVoid"] = "System.Void",
-        ["SystemType"] = "System.Type",
+        ["SystemInt32"] = "System.Int32", ["SystemUInt32"] = "System.UInt32", ["SystemInt16"] = "System.Int16", ["SystemUInt16"] = "System.UInt16",
+        ["SystemByte"] = "System.Byte", ["SystemSByte"] = "System.SByte", ["SystemInt64"] = "System.Int64", ["SystemUInt64"] = "System.UInt64",
+        ["SystemSingle"] = "System.Single", ["SystemDouble"] = "System.Double", ["SystemBoolean"] = "System.Boolean", ["SystemString"] = "System.String",
+        ["SystemChar"] = "System.Char", ["SystemObject"] = "System.Object", ["SystemVoid"] = "System.Void", ["SystemType"] = "System.Type",
     };
 
     private static readonly Dictionary<string, string> Keywords = new(StringComparer.Ordinal)
     {
-        ["System.Int32"] = "int",
-        ["System.UInt32"] = "uint",
-        ["System.Int16"] = "short",
-        ["System.UInt16"] = "ushort",
-        ["System.Byte"] = "byte",
-        ["System.SByte"] = "sbyte",
-        ["System.Int64"] = "long",
-        ["System.UInt64"] = "ulong",
-        ["System.Single"] = "float",
-        ["System.Double"] = "double",
-        ["System.Boolean"] = "bool",
-        ["System.String"] = "string",
-        ["System.Char"] = "char",
-        ["System.Object"] = "object",
-        ["System.Void"] = "void",
+        ["System.Int32"] = "int", ["System.UInt32"] = "uint", ["System.Int16"] = "short", ["System.UInt16"] = "ushort", ["System.Byte"] = "byte",
+        ["System.SByte"] = "sbyte", ["System.Int64"] = "long", ["System.UInt64"] = "ulong", ["System.Single"] = "float", ["System.Double"] = "double",
+        ["System.Boolean"] = "bool", ["System.String"] = "string", ["System.Char"] = "char", ["System.Object"] = "object", ["System.Void"] = "void",
     };
 
     private static string Externize(string dotnet) => dotnet.Replace("[]", "Array").Replace(".", string.Empty).Replace("+", string.Empty);
@@ -686,14 +662,14 @@ public sealed partial class PackageProgramLifter
             case PackageProgramValueKind.Null:
                 return DefaultText(type);
             case PackageProgramValueKind.Lanes:
-                {
-                    var of = value.Text is { Length: > 0 } own ? own : type;
-                    if (of == "UnityEngine.Color32")
-                        return "new UnityEngine.Color32(" + string.Join(", ", value.Lanes.Select(l => ((int)l).ToString(CultureInfo.InvariantCulture))) + ")";
-                    if (of is "UnityEngine.Vector2Int" or "UnityEngine.Vector3Int")
-                        return "new " + of + "(" + string.Join(", ", value.Lanes.Select(l => ((int)l).ToString(CultureInfo.InvariantCulture))) + ")";
-                    return "new " + TypeText(of) + "(" + string.Join(", ", value.Lanes.Select(FloatText)) + ")";
-                }
+            {
+                var of = value.Text is { Length: > 0 } own ? own : type;
+                if (of == "UnityEngine.Color32")
+                    return "new UnityEngine.Color32(" + string.Join(", ", value.Lanes.Select(l => ((int)l).ToString(CultureInfo.InvariantCulture))) + ")";
+                if (of is "UnityEngine.Vector2Int" or "UnityEngine.Vector3Int")
+                    return "new " + of + "(" + string.Join(", ", value.Lanes.Select(l => ((int)l).ToString(CultureInfo.InvariantCulture))) + ")";
+                return "new " + TypeText(of) + "(" + string.Join(", ", value.Lanes.Select(FloatText)) + ")";
+            }
             case PackageProgramValueKind.Struct when value.Text == "VRC.SDKBase.VRCUrl" && value.Members.TryGetValue("url", out var url) && url.Kind is PackageProgramValueKind.String or PackageProgramValueKind.Null:
                 return "new VRC.SDKBase.VRCUrl(\"" + Escape(url.Text ?? string.Empty, '"') + "\")";
         }

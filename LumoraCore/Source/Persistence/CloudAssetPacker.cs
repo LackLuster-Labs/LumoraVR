@@ -67,8 +67,7 @@ public static class CloudAssetPacker
                 return (hash, bytes.LongLength, null);
             var (stored, error) = await sink.StoreAsync(bytes, db.GetExtension(source), ct).ConfigureAwait(false);
             return (stored, bytes.LongLength, error);
-        }, db)
-        { Cache = cache, CompactTextures = true, Token = ct };
+        }, db) { Cache = cache, CompactTextures = true, Token = ct };
         return PackAsync(root, packing, problems, dropped, lost, missing == null ? null : async asked =>
         {
             var lacking = await missing(asked, ct).ConfigureAwait(false);
@@ -527,39 +526,16 @@ public static class CloudAssetPacker
     {
         switch (extension.ToLowerInvariant())
         {
-            case ".png":
-            case ".jpg":
-            case ".jpeg":
-            case ".webp":
-            case ".tga":
-            case ".bmp":
-            case ".ktx":
-            case ".ktx2":
-            case ".dds":
-            case ".exr":
-            case ".hdr":
-            case ".tif":
-            case ".tiff":
+            case ".png": case ".jpg": case ".jpeg": case ".webp": case ".tga": case ".bmp": case ".ktx": case ".ktx2": case ".dds": case ".exr": case ".hdr":
+            case ".tif": case ".tiff":
                 return "texture";
-            case ".lmesh":
-            case ".obj":
-            case ".fbx":
-            case ".glb":
-            case ".gltf":
+            case ".lmesh": case ".obj": case ".fbx": case ".glb": case ".gltf":
                 return "mesh";
-            case ".wav":
-            case ".mp3":
-            case ".ogg":
-            case ".flac":
-            case ".m4a":
-            case ".aac":
-            case ".opus":
-            case ".aiff":
+            case ".wav": case ".mp3": case ".ogg": case ".flac": case ".m4a": case ".aac": case ".opus": case ".aiff":
                 return "audio";
             case ".lanm":
                 return "animation";
-            case ".lumshader":
-            case ".gdshader":
+            case ".lumshader": case ".gdshader":
                 return "shader";
             default:
                 return "other";
@@ -658,12 +634,12 @@ public static class CloudAssetPacker
                     CollectUrls(child, scheme, into);
                 break;
             case DataTreeValue v when v.IsUrl:
-                {
-                    var text = ((string)v.Value!).Substring(1);
-                    if (text.StartsWith(scheme + ":", StringComparison.Ordinal))
-                        into.Add(text);
-                    break;
-                }
+            {
+                var text = ((string)v.Value!).Substring(1);
+                if (text.StartsWith(scheme + ":", StringComparison.Ordinal))
+                    into.Add(text);
+                break;
+            }
         }
     }
 
@@ -699,42 +675,42 @@ public static class CloudAssetPacker
         switch (node)
         {
             case DataTreeDictionary d:
+            {
+                var keys = new List<string>(d.Children.Keys);
+                foreach (var key in keys)
                 {
-                    var keys = new List<string>(d.Children.Keys);
-                    foreach (var key in keys)
+                    var child = d.Children[key];
+                    if (child is DataTreeValue v && v.IsUrl)
                     {
-                        var child = d.Children[key];
-                        if (child is DataTreeValue v && v.IsUrl)
-                        {
-                            var replacement = map(((string)v.Value!).Substring(1));
-                            if (replacement != null)
-                                d.Children[key] = new DataTreeValue(replacement);
-                        }
-                        else
-                        {
-                            Rewrite(child, map);
-                        }
+                        var replacement = map(((string)v.Value!).Substring(1));
+                        if (replacement != null)
+                            d.Children[key] = new DataTreeValue(replacement);
                     }
-                    break;
+                    else
+                    {
+                        Rewrite(child, map);
+                    }
                 }
+                break;
+            }
             case DataTreeList l:
+            {
+                for (int i = 0; i < l.Children.Count; i++)
                 {
-                    for (int i = 0; i < l.Children.Count; i++)
+                    var child = l.Children[i];
+                    if (child is DataTreeValue v && v.IsUrl)
                     {
-                        var child = l.Children[i];
-                        if (child is DataTreeValue v && v.IsUrl)
-                        {
-                            var replacement = map(((string)v.Value!).Substring(1));
-                            if (replacement != null)
-                                l.Children[i] = new DataTreeValue(replacement);
-                        }
-                        else
-                        {
-                            Rewrite(child, map);
-                        }
+                        var replacement = map(((string)v.Value!).Substring(1));
+                        if (replacement != null)
+                            l.Children[i] = new DataTreeValue(replacement);
                     }
-                    break;
+                    else
+                    {
+                        Rewrite(child, map);
+                    }
                 }
+                break;
+            }
         }
     }
 

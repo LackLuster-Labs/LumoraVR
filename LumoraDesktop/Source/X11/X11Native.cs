@@ -132,8 +132,7 @@ internal static unsafe class X11Native
     [DllImport(X11)] public static extern int XQueryTree(IntPtr display, nuint window, out nuint root, out nuint parent, out nuint* children, out uint count);
     [DllImport(X11)] public static extern nuint XInternAtom(IntPtr display, byte* name, int onlyIfExists);
     [DllImport(X11)] public static extern byte* XGetAtomName(IntPtr display, nuint atom);
-    [DllImport(X11)]
-    public static extern int XGetWindowProperty(IntPtr display, nuint window, nuint property, nint offset, nint length, int delete, nuint type,
+    [DllImport(X11)] public static extern int XGetWindowProperty(IntPtr display, nuint window, nuint property, nint offset, nint length, int delete, nuint type,
         out nuint actualType, out int actualFormat, out nuint items, out nuint bytesAfter, out byte* data);
     [DllImport(X11)] public static extern byte XKeysymToKeycode(IntPtr display, nuint keysym);
     [DllImport(X11)] public static extern int XDisplayKeycodes(IntPtr display, out int minimum, out int maximum);

@@ -440,53 +440,24 @@ internal static partial class PackageNodeTable
             {
                 "TwitchChatMessageEvent" => ("OnStreamChatMessage", "OnMessage", new Dictionary<string, string?>
                 {
-                    ["Message"] = "text",
-                    ["UserId"] = "userId",
-                    ["DisplayName"] = "name",
-                    ["Color"] = "color",
-                    ["IsHighlighted"] = "highlighted",
-                    ["IsSubscriber"] = "subscriber",
-                    ["IsModerator"] = "moderator",
-                    ["IsBroadcaster"] = "broadcaster",
-                    ["IsVIP"] = "vip",
-                    ["Bits"] = "bits",
-                    ["CustomRewardId"] = "rewardId",
-                    ["IsTurbo"] = null,
-                    ["CheerBadge"] = null,
-                    ["CheerAmount"] = null,
-                    ["BitsDollars"] = null,
-                    ["SubscribedMonthCount"] = null,
+                    ["Message"] = "text", ["UserId"] = "userId", ["DisplayName"] = "name", ["Color"] = "color",
+                    ["IsHighlighted"] = "highlighted", ["IsSubscriber"] = "subscriber", ["IsModerator"] = "moderator",
+                    ["IsBroadcaster"] = "broadcaster", ["IsVIP"] = "vip", ["Bits"] = "bits", ["CustomRewardId"] = "rewardId",
+                    ["IsTurbo"] = null, ["CheerBadge"] = null, ["CheerAmount"] = null, ["BitsDollars"] = null, ["SubscribedMonthCount"] = null,
                 }),
                 "TwitchRaidEvent" => ("OnStreamRaid", "OnRaid", new Dictionary<string, string?>
                 {
-                    ["UserId"] = "userId",
-                    ["DisplayName"] = "name",
-                    ["Color"] = "color",
-                    ["ViewerCount"] = "viewers",
-                    ["IsSubscriber"] = null,
+                    ["UserId"] = "userId", ["DisplayName"] = "name", ["Color"] = "color", ["ViewerCount"] = "viewers", ["IsSubscriber"] = null,
                 }),
                 "TwitchRewardRedeemEvent" => ("OnStreamReward", "OnRedeem", new Dictionary<string, string?>
                 {
-                    ["DisplayName"] = "name",
-                    ["Message"] = "text",
-                    ["RewardId"] = "rewardId",
-                    ["TimeStamp"] = null,
-                    ["RewardTitle"] = null,
-                    ["RewardPrompt"] = null,
-                    ["Status"] = null,
-                    ["RewardCost"] = null,
+                    ["DisplayName"] = "name", ["Message"] = "text", ["RewardId"] = "rewardId", ["TimeStamp"] = null, ["RewardTitle"] = null,
+                    ["RewardPrompt"] = null, ["Status"] = null, ["RewardCost"] = null,
                 }),
                 _ => ("OnStreamSubscription", "OnSubscription", new Dictionary<string, string?>
                 {
-                    ["DisplayName"] = "name",
-                    ["Message"] = "message",
-                    ["Months"] = "months",
-                    ["IsResub"] = "resub",
-                    ["IsGifted"] = "gifted",
-                    ["GiftedBy"] = "giftedBy",
-                    ["IsAnonymous"] = "anonymous",
-                    ["UserId"] = null,
-                    ["Plan"] = null,
+                    ["DisplayName"] = "name", ["Message"] = "message", ["Months"] = "months", ["IsResub"] = "resub", ["IsGifted"] = "gifted",
+                    ["GiftedBy"] = "giftedBy", ["IsAnonymous"] = "anonymous", ["UserId"] = null, ["Plan"] = null,
                 }),
             };
             var reader = Source(s, "Interface", "stream chat reader");

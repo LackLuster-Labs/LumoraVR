@@ -60,8 +60,7 @@ public sealed class PackageScriptType
     // a dictionary the script fills with one key type and one value type, the way a list is an array
     public static PackageScriptType DictionaryOf(PackageScriptType key, PackageScriptType value)
         => new(PackageScriptTypeKind.Dictionary, "Dictionary<" + key.Name + ", " + value.Name + ">",
-            key.Loom != null && value.Loom != null ? "dict<" + key.Loom + "," + value.Loom + ">" : null, value)
-        { Key = key };
+            key.Loom != null && value.Loom != null ? "dict<" + key.Loom + "," + value.Loom + ">" : null, value) { Key = key };
 
     public static PackageScriptType ArrayOf(PackageScriptType element)
         => new(PackageScriptTypeKind.Array, element.Name + "[]", element.Loom != null && element.Kind != PackageScriptTypeKind.Array ? "list<" + element.Loom + ">" : null, element);

@@ -128,13 +128,8 @@ public sealed partial class UnityVrcPlan
         {
             var name = (layer["type"]?.Int() ?? -1) switch
             {
-                0 => "base",
-                2 => "additive",
-                3 => "gesture",
-                4 => "action",
-                5 => "FX",
-                UnityAnimatorController.SittingPlayable => "sitting",
-                _ => "",
+                0 => "base", 2 => "additive", 3 => "gesture", 4 => "action", 5 => "FX",
+                UnityAnimatorController.SittingPlayable => "sitting", _ => "",
             };
             if (name.Length == 0)
                 continue;

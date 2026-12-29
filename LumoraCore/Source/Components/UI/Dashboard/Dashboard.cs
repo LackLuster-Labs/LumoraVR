@@ -766,7 +766,6 @@ public class Dashboard : UIComponent, IUIDropTarget
         _rootRect = RectTransform ?? Slot.GetComponent<RectTransform>() ?? Slot.AttachComponent<RectTransform>();
         ApplyRootSize();
         _canvas = Slot.GetComponent<Canvas>() ?? Slot.AttachComponent<Canvas>();
-        _canvas.FollowTextScale = true;
         _canvas.PressBegan += OnPressBegan;
 
         // a veil, not a wall. the capture already sits over a blurred darkened world, this only calms the room behind the widgets

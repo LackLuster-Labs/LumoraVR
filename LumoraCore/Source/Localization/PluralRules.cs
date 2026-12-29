@@ -110,29 +110,9 @@ public static class PluralRules
         long t = o.T;
         switch (main)
         {
-            case "ja":
-            case "zh":
-            case "ko":
-            case "th":
-            case "vi":
-            case "id":
-            case "in":
-            case "ms":
-            case "lo":
-            case "my":
-            case "km":
-            case "jv":
-            case "yue":
-            case "yo":
-            case "ig":
-            case "bo":
-            case "dz":
-            case "su":
-            case "to":
-            case "wo":
-            case "sah":
-            case "kea":
-            case "ii":
+            case "ja": case "zh": case "ko": case "th": case "vi": case "id": case "in": case "ms": case "lo":
+            case "my": case "km": case "jv": case "yue": case "yo": case "ig": case "bo": case "dz": case "su":
+            case "to": case "wo": case "sah": case "kea": case "ii":
                 return Other;
 
             case "da":
@@ -141,15 +121,7 @@ public static class PluralRules
             case "is":
                 return (t == 0 && i % 10 == 1 && i % 100 != 11) || (t % 10 == 1 && t % 100 != 11) ? One : Other;
 
-            case "hi":
-            case "bn":
-            case "fa":
-            case "gu":
-            case "kn":
-            case "zu":
-            case "am":
-            case "as":
-            case "pcm":
+            case "hi": case "bn": case "fa": case "gu": case "kn": case "zu": case "am": case "as": case "pcm":
                 return i == 0 || n == 1 ? One : Other;
 
             case "fr":
@@ -169,14 +141,12 @@ public static class PluralRules
                     return One;
                 return Million(i, v) ? Many : Other;
 
-            case "it":
-            case "ca":
+            case "it": case "ca":
                 if (i == 1 && v == 0)
                     return One;
                 return Million(i, v) ? Many : Other;
 
-            case "ru":
-            case "uk":
+            case "ru": case "uk":
                 if (v != 0)
                     return Other;
                 if (i % 10 == 1 && i % 100 != 11)
@@ -203,18 +173,14 @@ public static class PluralRules
                     return Few;
                 return Many;
 
-            case "cs":
-            case "sk":
+            case "cs": case "sk":
                 if (i == 1 && v == 0)
                     return One;
                 if (In(i, 2, 4) && v == 0)
                     return Few;
                 return v != 0 ? Many : Other;
 
-            case "hr":
-            case "sr":
-            case "bs":
-            case "sh":
+            case "hr": case "sr": case "bs": case "sh":
                 if ((v == 0 && i % 10 == 1 && i % 100 != 11) || (f % 10 == 1 && f % 100 != 11))
                     return One;
                 if ((v == 0 && In(i % 10, 2, 4) && !In(i % 100, 12, 14)) || (In(f % 10, 2, 4) && !In(f % 100, 12, 14)))
@@ -246,16 +212,14 @@ public static class PluralRules
                     return One;
                 return Other;
 
-            case "ro":
-            case "mo":
+            case "ro": case "mo":
                 if (i == 1 && v == 0)
                     return One;
                 if (v != 0 || n == 0 || (o.IsWhole && In(i % 100, 1, 19)))
                     return Few;
                 return Other;
 
-            case "ar":
-            case "ars":
+            case "ar": case "ars":
                 if (!o.IsWhole)
                     return Other;
                 if (i == 0)
@@ -270,8 +234,7 @@ public static class PluralRules
                     return Many;
                 return Other;
 
-            case "he":
-            case "iw":
+            case "he": case "iw":
                 if ((i == 1 && v == 0) || (i == 0 && v != 0))
                     return One;
                 if (i == 2 && v == 0)
@@ -307,8 +270,7 @@ public static class PluralRules
             case "mk":
                 return (v == 0 && i % 10 == 1 && i % 100 != 11) || (f % 10 == 1 && f % 100 != 11) ? One : Other;
 
-            case "fil":
-            case "tl":
+            case "fil": case "tl":
                 if (v == 0 && (i == 1 || i == 2 || i == 3))
                     return One;
                 if (v == 0 && i % 10 != 4 && i % 10 != 6 && i % 10 != 9)
@@ -341,40 +303,10 @@ public static class PluralRules
                     return Few;
                 return Other;
 
-            case "af":
-            case "az":
-            case "bg":
-            case "el":
-            case "eo":
-            case "eu":
-            case "fo":
-            case "ha":
-            case "hu":
-            case "ka":
-            case "kk":
-            case "ky":
-            case "lb":
-            case "ml":
-            case "mn":
-            case "mr":
-            case "nb":
-            case "ne":
-            case "nn":
-            case "no":
-            case "or":
-            case "ps":
-            case "sq":
-            case "ta":
-            case "te":
-            case "tk":
-            case "tr":
-            case "ug":
-            case "uz":
-            case "xh":
-            case "ku":
-            case "ckb":
-            case "so":
-            case "sd":
+            case "af": case "az": case "bg": case "el": case "eo": case "eu": case "fo": case "ha": case "hu":
+            case "ka": case "kk": case "ky": case "lb": case "ml": case "mn": case "mr": case "nb": case "ne":
+            case "nn": case "no": case "or": case "ps": case "sq": case "ta": case "te": case "tk": case "tr":
+            case "ug": case "uz": case "xh": case "ku": case "ckb": case "so": case "sd":
                 return n == 1 ? One : Other;
 
             default:

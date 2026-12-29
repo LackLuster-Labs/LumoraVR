@@ -834,15 +834,8 @@ public static partial class ScriptGraphEditing
 
     private static readonly Dictionary<string, string> WideningNodes = new(StringComparer.Ordinal)
     {
-        ["short"] = "ToShort",
-        ["ushort"] = "ToUShort",
-        ["int"] = "ToInt",
-        ["uint"] = "ToUInt",
-        ["long"] = "ToLong",
-        ["ulong"] = "ToULong",
-        ["float"] = "ToFloat",
-        ["double"] = "ToDouble",
-        ["string"] = "ToText",
+        ["short"] = "ToShort", ["ushort"] = "ToUShort", ["int"] = "ToInt", ["uint"] = "ToUInt", ["long"] = "ToLong", ["ulong"] = "ToULong",
+        ["float"] = "ToFloat", ["double"] = "ToDouble", ["string"] = "ToText",
     };
 
     // the single conversion a widening join goes through out of what ConversionsFor offered

@@ -258,8 +258,7 @@ public sealed class ScriptCompiler
                     if (RetiredSteps.Contains(node.Type))
                         _steps[node.Id] = null;
                     _diagnostics.Add(new CompileDiagnostic(DiagnosticSeverity.Warning, node.Id,
-                        $"'{node.Type}' was taken out of Lumora; this node does nothing, and the nodes around it run without it")
-                    { Unfinished = true });
+                        $"'{node.Type}' was taken out of Lumora; this node does nothing, and the nodes around it run without it") { Unfinished = true });
                     continue;
                 }
                 // a converter's stand-in for a node it could not make, a dead end like a retired one
@@ -267,8 +266,7 @@ public sealed class ScriptCompiler
                 {
                     _retired.Add(node.Id);
                     _diagnostics.Add(new CompileDiagnostic(DiagnosticSeverity.Warning, node.Id,
-                        $"'{NodePlaceholder.Original(node.Type)}' was not converted; this node does nothing, and the nodes around it run without it")
-                    { Unfinished = true });
+                        $"'{NodePlaceholder.Original(node.Type)}' was not converted; this node does nothing, and the nodes around it run without it") { Unfinished = true });
                     continue;
                 }
                 Behind(node.Id, $"unknown node type '{node.Type}'");
@@ -2053,58 +2051,58 @@ public sealed class ScriptCompiler
                 case FlowShapeKind.Stopwatch when node.WatchKey >= 0:
                     continue;
                 case FlowShapeKind.Stopwatch:
+                {
+                    // this machine's own, running, clock at last start, time held at last stop
+                    node.Globals = new[]
                     {
-                        // this machine's own, running, clock at last start, time held at last stop
-                        node.Globals = new[]
-                        {
                         module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0)),
                         module.AddGlobal(new WasmGlobalType(WasmValueType.F64, true), WasmConstInit.F64(0)),
                         module.AddGlobal(new WasmGlobalType(WasmValueType.F64, true), WasmConstInit.F64(0)),
                     };
-                        var also = new[] { MemoryExportPrefix + node.Id + ".since", MemoryExportPrefix + node.Id + ".held" };
-                        module.Export(MemoryExportPrefix + node.Id, WasmExternKind.Global, node.Globals[0]);
-                        module.Export(also[0], WasmExternKind.Global, node.Globals[1]);
-                        module.Export(also[1], WasmExternKind.Global, node.Globals[2]);
-                        memory.Add(new ScriptMemoryEntry(node.Id, FlowShapeKind.Stopwatch, MemoryExportPrefix + node.Id) { Also = also });
-                        continue;
-                    }
+                    var also = new[] { MemoryExportPrefix + node.Id + ".since", MemoryExportPrefix + node.Id + ".held" };
+                    module.Export(MemoryExportPrefix + node.Id, WasmExternKind.Global, node.Globals[0]);
+                    module.Export(also[0], WasmExternKind.Global, node.Globals[1]);
+                    module.Export(also[1], WasmExternKind.Global, node.Globals[2]);
+                    memory.Add(new ScriptMemoryEntry(node.Id, FlowShapeKind.Stopwatch, MemoryExportPrefix + node.Id) { Also = also });
+                    continue;
+                }
                 case FlowShapeKind.Change:
                 case FlowShapeKind.Watch:
+                {
+                    // has-run flag, then the lanes of the last value
+                    // not carried across a swap, an edited graph's Change or Watch starts over
+                    var watched = node.Overload.Inputs[node.Overload.Shape!.Input].Type;
+                    var lanes = watched.Lanes;
+                    node.Globals = new int[lanes.Length + 1];
+                    node.Globals[0] = module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0));
+                    for (int lane = 0; lane < lanes.Length; lane++)
+                        node.Globals[lane + 1] = module.AddGlobal(new WasmGlobalType(lanes[lane], true), ConstOf(lanes[lane], 0ul));
+                    // a held handle must stay rooted between calls or its number gets reused
+                    if (watched.IsHandle)
                     {
-                        // has-run flag, then the lanes of the last value
-                        // not carried across a swap, an edited graph's Change or Watch starts over
-                        var watched = node.Overload.Inputs[node.Overload.Shape!.Input].Type;
-                        var lanes = watched.Lanes;
-                        node.Globals = new int[lanes.Length + 1];
-                        node.Globals[0] = module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0));
-                        for (int lane = 0; lane < lanes.Length; lane++)
-                            node.Globals[lane + 1] = module.AddGlobal(new WasmGlobalType(lanes[lane], true), ConstOf(lanes[lane], 0ul));
-                        // a held handle must stay rooted between calls or its number gets reused
-                        if (watched.IsHandle)
-                        {
-                            string held = HandleRootPrefix + node.Id;
-                            module.Export(held, WasmExternKind.Global, node.Globals[1]);
-                            _handleRoots.Add(held);
-                        }
-                        continue;
+                        string held = HandleRootPrefix + node.Id;
+                        module.Export(held, WasmExternKind.Global, node.Globals[1]);
+                        _handleRoots.Add(held);
                     }
+                    continue;
+                }
                 case FlowShapeKind.Follow:
                 case FlowShapeKind.FrameDelta:
-                    {
-                        // has-run flag, lanes of the position for Follow or last frames value for Frame Delta, clock at
-                        // that time
-                        // then the change it gave for Frame Delta or the middle position for two-stage Follow
-                        bool delta = kind == FlowShapeKind.FrameDelta || node.Overload.Shape!.Stages == 2;
-                        var lanes = node.Overload.Inputs[node.Overload.Shape!.Input].Type.Lanes;
-                        node.Globals = new int[2 + lanes.Length * (delta ? 2 : 1)];
-                        node.Globals[0] = module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0));
-                        for (int lane = 0; lane < lanes.Length; lane++)
-                            node.Globals[lane + 1] = module.AddGlobal(new WasmGlobalType(lanes[lane], true), ConstOf(lanes[lane], 0ul));
-                        node.Globals[lanes.Length + 1] = module.AddGlobal(new WasmGlobalType(WasmValueType.F64, true), WasmConstInit.F64(-1e300));
-                        for (int lane = 0; delta && lane < lanes.Length; lane++)
-                            node.Globals[lanes.Length + 2 + lane] = module.AddGlobal(new WasmGlobalType(lanes[lane], true), ConstOf(lanes[lane], 0ul));
-                        continue;
-                    }
+                {
+                    // has-run flag, lanes of the position for Follow or last frames value for Frame Delta, clock at
+                    // that time
+                    // then the change it gave for Frame Delta or the middle position for two-stage Follow
+                    bool delta = kind == FlowShapeKind.FrameDelta || node.Overload.Shape!.Stages == 2;
+                    var lanes = node.Overload.Inputs[node.Overload.Shape!.Input].Type.Lanes;
+                    node.Globals = new int[2 + lanes.Length * (delta ? 2 : 1)];
+                    node.Globals[0] = module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0));
+                    for (int lane = 0; lane < lanes.Length; lane++)
+                        node.Globals[lane + 1] = module.AddGlobal(new WasmGlobalType(lanes[lane], true), ConstOf(lanes[lane], 0ul));
+                    node.Globals[lanes.Length + 1] = module.AddGlobal(new WasmGlobalType(WasmValueType.F64, true), WasmConstInit.F64(-1e300));
+                    for (int lane = 0; delta && lane < lanes.Length; lane++)
+                        node.Globals[lanes.Length + 2 + lane] = module.AddGlobal(new WasmGlobalType(lanes[lane], true), ConstOf(lanes[lane], 0ul));
+                    continue;
+                }
                 default:
                     continue;
             }
@@ -2432,8 +2430,7 @@ public sealed class ScriptCompiler
 
         var tags = _graph.Nodes.Select(n => n.Id).ToArray();
         return new CompileResult(hash, bytes, manifest, _diagnostics, imports, events, timers, variables, _bindings, tags,
-            displays)
-        { Decoded = decoded, Traces = traces, FlowMemory = memory, Awaits = answered, Drives = drives, HandleRoots = _handleRoots.ToArray(), DriveSources = driveSources, DrivesRead = drivesRead, Functions = functions, ScriptCalls = scriptCalls, SharedFlags = sharedFlags, Loops = loops, Locals = locals, Stopwatches = stopwatches, MethodCalls = methodCalls, NodeCalls = nodeCalls };
+            displays) { Decoded = decoded, Traces = traces, FlowMemory = memory, Awaits = answered, Drives = drives, HandleRoots = _handleRoots.ToArray(), DriveSources = driveSources, DrivesRead = drivesRead, Functions = functions, ScriptCalls = scriptCalls, SharedFlags = sharedFlags, Loops = loops, Locals = locals, Stopwatches = stopwatches, MethodCalls = methodCalls, NodeCalls = nodeCalls };
     }
 
     // imports native code can call directly, a node import for a pure overload over plain numbers

@@ -156,16 +156,10 @@ public static class UnitySceneCandidates
             }
             var pose = new Dictionary<string, float>(StringComparer.Ordinal)
             {
-                ["m_LocalPosition.x"] = obj.Position.x,
-                ["m_LocalPosition.y"] = obj.Position.y,
-                ["m_LocalPosition.z"] = obj.Position.z,
-                ["m_LocalRotation.x"] = obj.Rotation.x,
-                ["m_LocalRotation.y"] = obj.Rotation.y,
-                ["m_LocalRotation.z"] = obj.Rotation.z,
-                ["m_LocalRotation.w"] = obj.Rotation.w,
-                ["m_LocalScale.x"] = obj.Scale.x,
-                ["m_LocalScale.y"] = obj.Scale.y,
-                ["m_LocalScale.z"] = obj.Scale.z,
+                ["m_LocalPosition.x"] = obj.Position.x, ["m_LocalPosition.y"] = obj.Position.y, ["m_LocalPosition.z"] = obj.Position.z,
+                ["m_LocalRotation.x"] = obj.Rotation.x, ["m_LocalRotation.y"] = obj.Rotation.y,
+                ["m_LocalRotation.z"] = obj.Rotation.z, ["m_LocalRotation.w"] = obj.Rotation.w,
+                ["m_LocalScale.x"] = obj.Scale.x, ["m_LocalScale.y"] = obj.Scale.y, ["m_LocalScale.z"] = obj.Scale.z,
             };
             part.TransformOverrides[UnityModelMeta.ObjectId("Transform", path, withRootLevel: true)] = pose;
             if (mesh != 0)

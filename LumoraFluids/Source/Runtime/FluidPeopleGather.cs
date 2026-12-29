@@ -809,12 +809,8 @@ public sealed class FluidPeopleGather
 
     private static FluidBoneRecord Record(in float4x4 now, in float4x4 last) => new()
     {
-        Row0 = Row(now, 0),
-        Row1 = Row(now, 1),
-        Row2 = Row(now, 2),
-        LastRow0 = Row(last, 0),
-        LastRow1 = Row(last, 1),
-        LastRow2 = Row(last, 2),
+        Row0 = Row(now, 0), Row1 = Row(now, 1), Row2 = Row(now, 2),
+        LastRow0 = Row(last, 0), LastRow1 = Row(last, 1), LastRow2 = Row(last, 2),
     };
 
     private bool WorldSticks()

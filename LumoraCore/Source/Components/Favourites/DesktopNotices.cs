@@ -346,7 +346,6 @@ public sealed class DesktopNotices : Component
         rootRect.OffsetMin.Value = new float2(CanvasWidth * -0.5f, CanvasHeight * -0.5f);
         rootRect.OffsetMax.Value = new float2(CanvasWidth * 0.5f, CanvasHeight * 0.5f);
         _canvas = _canvasSlot.AttachComponent<Canvas>();
-        _canvas.FollowTextScale = false;
 
         Slot.AddSlot("Pointer").AttachComponent<DesktopNoticePortal>();
 

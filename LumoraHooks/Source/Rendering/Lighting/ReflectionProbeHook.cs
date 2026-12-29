@@ -230,8 +230,7 @@ public sealed class ReflectionProbeHook : NodeBackedComponentHook<LumoraProbe, G
             _debugMesh = new ImmediateMesh();
             _debugBounds = new MeshInstance3D
             {
-                Name = "Probe influence bounds",
-                Mesh = _debugMesh,
+                Name = "Probe influence bounds", Mesh = _debugMesh,
                 Layers = Helpers.RenderHelper.TEMP_LAYER,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             };

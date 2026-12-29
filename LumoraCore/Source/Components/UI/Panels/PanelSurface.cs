@@ -146,7 +146,6 @@ public sealed class PanelSurface : Component
         _canvasRect.AnchorMin.Value = new float2(0.5f, 0.5f);
         _canvasRect.AnchorMax.Value = new float2(0.5f, 0.5f);
         _canvas = _canvasSlot.AttachComponent<Canvas>();
-        _canvas.FollowTextScale = true;
         ByCanvas[_canvasSlot] = this;
 
         _density = PickDensity();

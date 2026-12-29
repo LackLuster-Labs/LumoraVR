@@ -96,17 +96,12 @@ internal sealed class CreatePage : WorldSheet
         Section("world", SectionWorld);
         Rows.AddRoot(new ListingTextField("name", NameLabel)
         {
-            Read = () => _name,
-            Write = text => _name = text ?? string.Empty,
-            Placeholder = DefaultName(),
-            MaxLength = DashTextField.WorldNameLength,
+            Read = () => _name, Write = text => _name = text ?? string.Empty, Placeholder = DefaultName(), MaxLength = DashTextField.WorldNameLength,
         });
         _modes = new List<WorldMode>(WorldTemplates.AllowedModes(_template)).ToArray();
         _modeRow = Rows.AddRoot(new ListingChoice("mode", ModeLabel)
         {
-            Options = Array.ConvertAll(_modes, m => WorldsLocale.Mode(m).Resolve()),
-            Read = () => Array.IndexOf(_modes, _mode),
-            Write = index => PickMode(_modes[index]),
+            Options = Array.ConvertAll(_modes, m => WorldsLocale.Mode(m).Resolve()), Read = () => Array.IndexOf(_modes, _mode), Write = index => PickMode(_modes[index]),
             DetailText = WorldsLocale.ModeHint(_mode),
         });
         if (_groups.Count > 0)
@@ -122,8 +117,7 @@ internal sealed class CreatePage : WorldSheet
             Rows.AddRoot(new ListingChoice("groupaccess", WorldsLocale.CreateAccess)
             {
                 Options = new[] { AccessLabels.GroupLabel(true).Resolve(), AccessLabels.GroupLabel(false).Resolve() },
-                Read = () => _membersOnly ? 0 : 1,
-                Write = index => _membersOnly = index == 0,
+                Read = () => _membersOnly ? 0 : 1, Write = index => _membersOnly = index == 0,
             });
         }
         Options.AddRows(Rows, access: Group == null);

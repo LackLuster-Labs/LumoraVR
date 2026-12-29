@@ -28,12 +28,7 @@ public sealed partial class PackageProgramLifter
 
         public Call WithInstance(bool instance) => new()
         {
-            Module = Module,
-            Name = Name,
-            Return = Return,
-            Parameters = Parameters,
-            Generic = Generic,
-            IsInstance = instance,
+            Module = Module, Name = Name, Return = Return, Parameters = Parameters, Generic = Generic, IsInstance = instance,
         };
     }
 
@@ -164,24 +159,24 @@ public sealed partial class PackageProgramLifter
                 writes.Add(step.Dst);
                 break;
             case StepKind.Extern:
+            {
+                var call = step.Shape!;
+                int count = step.Args.Length;
+                int last = call.HasReturn ? count - 1 : count;
+                for (int i = 0; i < last; i++)
+                    reads.Add(i);
+                if (call.HasReturn)
+                    writes.Add(step.Args[count - 1]);
+                int first = call.IsInstance ? 1 : 0;
+                for (int i = 0; i < call.Parameters.Count; i++)
                 {
-                    var call = step.Shape!;
-                    int count = step.Args.Length;
-                    int last = call.HasReturn ? count - 1 : count;
-                    for (int i = 0; i < last; i++)
-                        reads.Add(i);
-                    if (call.HasReturn)
-                        writes.Add(step.Args[count - 1]);
-                    int first = call.IsInstance ? 1 : 0;
-                    for (int i = 0; i < call.Parameters.Count; i++)
-                    {
-                        if (call.Parameters[i].EndsWith("Ref", StringComparison.Ordinal) && !KnownExtern(call.Parameters[i]) && first + i < count)
-                            writes.Add(step.Args[first + i]);
-                    }
-                    if (call.IsInstance && count > 0 && ValueModules.Contains(call.Module) && (!call.HasReturn || call.Name.StartsWith("set_", StringComparison.Ordinal)))
-                        writes.Add(step.Args[0]);
-                    break;
+                    if (call.Parameters[i].EndsWith("Ref", StringComparison.Ordinal) && !KnownExtern(call.Parameters[i]) && first + i < count)
+                        writes.Add(step.Args[first + i]);
                 }
+                if (call.IsInstance && count > 0 && ValueModules.Contains(call.Module) && (!call.HasReturn || call.Name.StartsWith("set_", StringComparison.Ordinal)))
+                    writes.Add(step.Args[0]);
+                break;
+            }
         }
         return (reads, writes);
     }
@@ -557,18 +552,18 @@ public sealed partial class PackageProgramLifter
         switch (step.Kind)
         {
             case StepKind.Copy:
-                {
-                    var value = Converted(args[0]!, SlotType(step.Src), SlotType(step.Dst));
-                    if (dead(step.Dst, liveAfter))
-                        return null;
-                    return Assignment(step.Dst, value);
-                }
+            {
+                var value = Converted(args[0]!, SlotType(step.Src), SlotType(step.Dst));
+                if (dead(step.Dst, liveAfter))
+                    return null;
+                return Assignment(step.Dst, value);
+            }
             case StepKind.Call:
-                {
-                    var callee = _functions.GetValueOrDefault(step.Callee);
-                    var pending = new Pending { Text = (callee?.Name ?? "Lifted" + step.Callee.ToString("X4", CultureInfo.InvariantCulture)) + "();", Effect = Effect.Changes };
-                    return pending;
-                }
+            {
+                var callee = _functions.GetValueOrDefault(step.Callee);
+                var pending = new Pending { Text = (callee?.Name ?? "Lifted" + step.Callee.ToString("X4", CultureInfo.InvariantCulture)) + "();", Effect = Effect.Changes };
+                return pending;
+            }
         }
         var call = step.Shape!;
         var made = CallText(step, call, args);
@@ -808,16 +803,8 @@ public sealed partial class PackageProgramLifter
 
     private static readonly Dictionary<string, string> ConvertTargets = new(StringComparer.Ordinal)
     {
-        ["ToInt32"] = "int",
-        ["ToInt16"] = "short",
-        ["ToUInt16"] = "ushort",
-        ["ToByte"] = "byte",
-        ["ToSByte"] = "sbyte",
-        ["ToUInt32"] = "uint",
-        ["ToInt64"] = "long",
-        ["ToUInt64"] = "ulong",
-        ["ToSingle"] = "float",
-        ["ToDouble"] = "double",
+        ["ToInt32"] = "int", ["ToInt16"] = "short", ["ToUInt16"] = "ushort", ["ToByte"] = "byte", ["ToSByte"] = "sbyte", ["ToUInt32"] = "uint",
+        ["ToInt64"] = "long", ["ToUInt64"] = "ulong", ["ToSingle"] = "float", ["ToDouble"] = "double",
     };
 
     // a conversion call as the cast it stands for. a whole number from a number with a fraction is cut toward zero

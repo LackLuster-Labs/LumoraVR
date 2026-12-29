@@ -47,7 +47,6 @@ public partial class HeadOutput : Node
 
     // CAMERA REFERENCES
     private Camera3D _camera = null!;
-    internal Camera3D ActiveCamera => _camera;
     private Camera3D _desktopCamera = null!;
     private XRCamera3D _vrCamera = null!;
     private XROrigin3D _xrOrigin = null!;

@@ -33,18 +33,9 @@ public static partial class UnityAvatarBuilder
 
     private static readonly Dictionary<string, string> RigScriptFiles = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["AimIK"] = "Aim",
-        ["CCDIK"] = "Turn",
-        ["FABRIK"] = "Reach",
-        ["FABRIKRoot"] = "Hub",
-        ["LimbIK"] = "Limb",
-        ["VRIK"] = "Step",
-        ["GrounderIK"] = "Ground",
-        ["GrounderVRIK"] = "StepGround",
-        ["TwistRelaxer"] = "Twist",
-        ["RotationLimitAngle"] = "Swing",
-        ["RotationLimitHinge"] = "Hinge",
-        ["IKExecutionOrder"] = "Order",
+        ["AimIK"] = "Aim", ["CCDIK"] = "Turn", ["FABRIK"] = "Reach", ["FABRIKRoot"] = "Hub", ["LimbIK"] = "Limb",
+        ["VRIK"] = "Step", ["GrounderIK"] = "Ground", ["GrounderVRIK"] = "StepGround", ["TwistRelaxer"] = "Twist",
+        ["RotationLimitAngle"] = "Swing", ["RotationLimitHinge"] = "Hinge", ["IKExecutionOrder"] = "Order",
     };
 
     // the rig part a script document is, by its script id, else by the script file shipped in the package, else

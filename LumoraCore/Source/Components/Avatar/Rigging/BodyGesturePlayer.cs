@@ -63,14 +63,8 @@ public sealed class BodyGesturePlayer : UserRootPart
     {
         var layer = new Layer
         {
-            Clip = clip,
-            Additive = additive,
-            Loop = loop,
-            FadeIn = fadeIn,
-            FadeOut = fadeOut,
-            Weight = weight,
-            Speed = speed <= 0f ? 1f : speed,
-            Start = Now,
+            Clip = clip, Additive = additive, Loop = loop, FadeIn = fadeIn, FadeOut = fadeOut, Weight = weight,
+            Speed = speed <= 0f ? 1f : speed, Start = Now,
         };
         _layers.Add(layer);
         return layer;

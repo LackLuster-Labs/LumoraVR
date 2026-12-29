@@ -256,16 +256,9 @@ public sealed class UnityAnimatorGraph
         {
             States.Add(new State
             {
-                Name = s.Name,
-                Motion = Motion(s.Motion, 0),
-                WriteDefaults = s.WriteDefaults,
-                Speed = s.Speed,
-                CycleOffset = s.CycleOffset,
-                Mirror = s.Mirror,
-                TimeParameter = Param(s.TimeParameter),
-                SpeedParameter = Param(s.SpeedParameter),
-                MirrorParameter = Param(s.MirrorParameter),
-                CycleOffsetParameter = Param(s.CycleOffsetParameter),
+                Name = s.Name, Motion = Motion(s.Motion, 0), WriteDefaults = s.WriteDefaults, Speed = s.Speed, CycleOffset = s.CycleOffset,
+                Mirror = s.Mirror, TimeParameter = Param(s.TimeParameter), SpeedParameter = Param(s.SpeedParameter),
+                MirrorParameter = Param(s.MirrorParameter), CycleOffsetParameter = Param(s.CycleOffsetParameter),
                 Transitions = s.Transitions.Where(_transitionIndex.ContainsKey).Select(t => _transitionIndex[t]).ToArray(),
             });
         }
@@ -294,18 +287,9 @@ public sealed class UnityAnimatorGraph
             {
                 Destination = _stateIndex.GetValueOrDefault(t.DstState, -1),
                 DestinationMachine = _machineIndex.GetValueOrDefault(t.DstMachine, -1),
-                Exit = t.IsExit,
-                HasExitTime = t.HasExitTime,
-                ExitTime = t.ExitTime,
-                Duration = t.Duration,
-                FixedDuration = t.FixedDuration,
-                Offset = t.Offset,
-                CanTransitionToSelf = t.CanTransitionToSelf,
-                Muted = t.Muted,
-                Solo = t.Solo,
-                InterruptionSource = t.InterruptionSource,
-                OrderedInterruption = t.OrderedInterruption,
-                Conditions = conditions,
+                Exit = t.IsExit, HasExitTime = t.HasExitTime, ExitTime = t.ExitTime, Duration = t.Duration, FixedDuration = t.FixedDuration,
+                Offset = t.Offset, CanTransitionToSelf = t.CanTransitionToSelf, Muted = t.Muted, Solo = t.Solo,
+                InterruptionSource = t.InterruptionSource, OrderedInterruption = t.OrderedInterruption, Conditions = conditions,
                 Triggers = conditions.Where(c => c.Parameter >= 0 && ParameterTypes[c.Parameter] == UnityAnimatorController.ParameterType.Trigger)
                     .Select(c => c.Parameter).Distinct().ToArray(),
             });
@@ -442,12 +426,9 @@ public sealed class UnityAnimatorGraph
         {
             var track = new Track
             {
-                Binding = Bind(new UnityBinding(c.Path, c.ClassId, c.Attribute, c.Script), ValueKind.Float),
-                Components = 1,
-                Times = c.Keys.Select(k => k.Time).ToArray(),
-                Values = c.Keys.Select(k => k.Value).ToArray(),
-                In = c.Keys.Select(k => k.InSlope).ToArray(),
-                Out = c.Keys.Select(k => k.OutSlope).ToArray(),
+                Binding = Bind(new UnityBinding(c.Path, c.ClassId, c.Attribute, c.Script), ValueKind.Float), Components = 1,
+                Times = c.Keys.Select(k => k.Time).ToArray(), Values = c.Keys.Select(k => k.Value).ToArray(),
+                In = c.Keys.Select(k => k.InSlope).ToArray(), Out = c.Keys.Select(k => k.OutSlope).ToArray(),
                 Constant = c.IsConstant,
             };
             bool root = c.ClassId == 95 && c.Path.Length == 0;
@@ -472,9 +453,7 @@ public sealed class UnityAnimatorGraph
                 var track = new Track
                 {
                     Binding = Bind(new UnityBinding(c.Path, 4, attribute, null), euler ? ValueKind.Rotation : ValueKind.Vector),
-                    Components = 3,
-                    Euler = euler,
-                    Times = c.Keys.Select(k => k.Time).ToArray(),
+                    Components = 3, Euler = euler, Times = c.Keys.Select(k => k.Time).ToArray(),
                     Values = c.Keys.SelectMany(k => new[] { k.Value.x, k.Value.y, k.Value.z }).ToArray(),
                     In = c.Keys.SelectMany(k => new[] { k.InSlope.x, k.InSlope.y, k.InSlope.z }).ToArray(),
                     Out = c.Keys.SelectMany(k => new[] { k.OutSlope.x, k.OutSlope.y, k.OutSlope.z }).ToArray(),
@@ -493,8 +472,7 @@ public sealed class UnityAnimatorGraph
         {
             var track = new Track
             {
-                Binding = Bind(new UnityBinding(c.Path, 4, "rotation", null), ValueKind.Rotation),
-                Components = 4,
+                Binding = Bind(new UnityBinding(c.Path, 4, "rotation", null), ValueKind.Rotation), Components = 4,
                 Times = c.Keys.Select(k => k.Time).ToArray(),
                 Values = c.Keys.SelectMany(k => new[] { k.Value.x, k.Value.y, k.Value.z, k.Value.w }).ToArray(),
                 In = c.Keys.SelectMany(k => new[] { k.InSlope.x, k.InSlope.y, k.InSlope.z, k.InSlope.w }).ToArray(),
@@ -515,8 +493,7 @@ public sealed class UnityAnimatorGraph
         clip.References = source.References.Select(c => new ReferenceTrack
         {
             Binding = Bind(new UnityBinding(c.Path, c.ClassId, c.Attribute, c.Script), ValueKind.Reference),
-            Times = c.Keys.Select(k => k.Time).ToArray(),
-            Values = c.Keys.Select(k => Reference(k.Value)).ToArray(),
+            Times = c.Keys.Select(k => k.Time).ToArray(), Values = c.Keys.Select(k => Reference(k.Value)).ToArray(),
         }).ToArray();
         clip.Constant = clip.Tracks.All(t => t.Constant) && clip.References.All(r => r.Values.Distinct().Count() <= 1);
         clip.Set = clip.Tracks.Select(t => t.Binding).Concat(clip.References.Select(r => r.Binding)).Distinct().OrderBy(b => b).ToArray();
@@ -649,10 +626,7 @@ public sealed class UnityAnimatorGraph
             return -1;
         var tree = new Tree
         {
-            Type = source.Type,
-            Parameter = Param(source.Parameter),
-            ParameterY = Param(source.ParameterY),
-            Normalized = source.Normalized,
+            Type = source.Type, Parameter = Param(source.Parameter), ParameterY = Param(source.ParameterY), Normalized = source.Normalized,
         };
         int index = Clips.Count + Trees.Count;
         _motions[key] = index;
@@ -733,13 +707,8 @@ public sealed class UnityAnimatorGraph
     {
         var layer = new Layer
         {
-            Name = source.Name,
-            Machine = _machineIndex.GetValueOrDefault(source.Machine, -1),
-            Weight = source.Weight,
-            Additive = source.Additive,
-            Playable = source.Playable,
-            PlayableIndex = source.PlayableIndex,
-            Synced = source.SyncedLayer,
+            Name = source.Name, Machine = _machineIndex.GetValueOrDefault(source.Machine, -1), Weight = source.Weight, Additive = source.Additive,
+            Playable = source.Playable, PlayableIndex = source.PlayableIndex, Synced = source.SyncedLayer,
         };
         var any = new List<int>();
         var set = new HashSet<int>();
@@ -810,9 +779,7 @@ public sealed class UnityAnimatorGraph
         UnityAnimatorController.LayerControl l => new LayerControl
         {
             Layer = _controller.Layers.FindIndex(x => x.Playable == l.Playable && x.PlayableIndex == l.Layer
-                && x.Tag == (l.Playable == l.SourcePlayable ? l.Tag : "")),
-            Goal = l.Goal,
-            Duration = l.Duration,
+                && x.Tag == (l.Playable == l.SourcePlayable ? l.Tag : "")), Goal = l.Goal, Duration = l.Duration,
         },
         UnityAnimatorController.PlayableControl p => new PlayableControl { Playable = p.Playable, Goal = p.Goal, Duration = p.Duration },
         UnityAnimatorController.PlayAudio a => new PlayAudio { Source = a, Parameter = Param(a.Parameter), Path = _program.PathOf(a.Tag, a.SourcePath) },

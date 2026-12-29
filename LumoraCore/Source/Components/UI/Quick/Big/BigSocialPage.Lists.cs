@@ -182,8 +182,7 @@ public sealed partial class BigSocialPage
         {
             _list!.Add(new SocialNoteItem("nobody", QuickLocale.NobodyOnline.Resolve())
             {
-                Button = SocialText.All.Resolve(),
-                Press = () => PickSection(QuickMenu.SocialSection.Friends),
+                Button = SocialText.All.Resolve(), Press = () => PickSection(QuickMenu.SocialSection.Friends),
             });
         }
     }
@@ -266,13 +265,8 @@ public sealed partial class BigSocialPage
         {
             var entry = new SocialEntry
             {
-                Key = "r." + request.Id,
-                AccountId = request.OtherId,
-                Name = request.OtherName,
-                NameInk = PeopleFormat.NameColor(request.NameColor),
-                Hash = request.AvatarHash,
-                Moving = request.AnimatedPictures,
-                Ref = request.Id,
+                Key = "r." + request.Id, AccountId = request.OtherId, Name = request.OtherName, NameInk = PeopleFormat.NameColor(request.NameColor),
+                Hash = request.AvatarHash, Moving = request.AnimatedPictures, Ref = request.Id,
                 Line = (request.Incoming ? PeopleLocale.AskedAgo(PeopleFormat.Ago(request.CreatedAt)) : PeopleLocale.SentAgo(PeopleFormat.Ago(request.CreatedAt))).Resolve(),
             };
             _desk.Say(entry);
@@ -325,12 +319,8 @@ public sealed partial class BigSocialPage
         {
             var entry = new SocialEntry
             {
-                Key = "b." + block.UserId,
-                AccountId = block.UserId,
-                Name = block.Username,
-                NameInk = PeopleFormat.NameColor(block.NameColor),
-                Hash = block.AvatarHash,
-                Line = PeopleLocale.BlockedSince(PeopleFormat.Ago(block.CreatedAt)).Resolve(),
+                Key = "b." + block.UserId, AccountId = block.UserId, Name = block.Username, NameInk = PeopleFormat.NameColor(block.NameColor),
+                Hash = block.AvatarHash, Line = PeopleLocale.BlockedSince(PeopleFormat.Ago(block.CreatedAt)).Resolve(),
             };
             people.Add(_desk.Say(entry).Offer(SocialAct.Unblock, PeopleLocale.Unblock.Resolve(), ActionColour.Of(ActionColour.Unblock)));
         }
@@ -376,10 +366,7 @@ public sealed partial class BigSocialPage
         {
             _list!.Add(new SocialNoteItem("failed", PeopleLocale.LoadFailed.Resolve())
             {
-                Icon = "alert",
-                Loud = true,
-                Button = PeopleLocale.ChatRetry.Resolve(),
-                Press = () => Search(_query),
+                Icon = "alert", Loud = true, Button = PeopleLocale.ChatRetry.Resolve(), Press = () => Search(_query),
             });
             return;
         }
@@ -390,13 +377,8 @@ public sealed partial class BigSocialPage
                 continue;
             var entry = new SocialEntry
             {
-                Key = "s.a." + hit.Id,
-                AccountId = hit.Id,
-                Name = hit.Username,
-                NameInk = PeopleFormat.NameColor(hit.NameColor),
-                Hash = hit.AvatarHash,
-                Moving = hit.AnimatedPictures,
-                Line = AccountKinds.IsBot(hit.AccountKind) ? PeopleLocale.ChipBot.Resolve() : string.Empty,
+                Key = "s.a." + hit.Id, AccountId = hit.Id, Name = hit.Username, NameInk = PeopleFormat.NameColor(hit.NameColor), Hash = hit.AvatarHash,
+                Moving = hit.AnimatedPictures, Line = AccountKinds.IsBot(hit.AccountKind) ? PeopleLocale.ChipBot.Resolve() : string.Empty,
             };
             OfferTie(social, entry);
             others.Add(_desk.Say(entry));
@@ -483,9 +465,7 @@ public sealed partial class BigSocialPage
         {
             _list.Add(new SocialNoteItem("host", SocialText.HostToolsLine.Resolve())
             {
-                Icon = "shield",
-                Button = SocialText.HostTools.Resolve(),
-                Press = () => QuickActions.Open<SessionScreen>(Dash, session => session.ShowUsers()),
+                Icon = "shield", Button = SocialText.HostTools.Resolve(), Press = () => QuickActions.Open<SessionScreen>(Dash, session => session.ShowUsers()),
             });
         }
         _users.Clear();
@@ -501,14 +481,9 @@ public sealed partial class BigSocialPage
         bool muted = !user.IsLocal && user.IsAudioLocallyBlocked;
         var entry = new SocialEntry
         {
-            Key = "here." + user.ReferenceID,
-            AccountId = guest ? null : account,
-            User = user,
-            Name = user.UserName?.Value ?? WidgetLocale.Someone.Resolve(),
+            Key = "here." + user.ReferenceID, AccountId = guest ? null : account, User = user, Name = user.UserName?.Value ?? WidgetLocale.Someone.Resolve(),
             NameInk = guest ? Lumora.Core.Components.Avatar.NameplateTheme.GuestInk : friend != null ? PeopleFormat.NameColor(friend.NameColor) : DashTheme.Text,
-            Hash = look.Hash,
-            Moving = look.Animated,
-            Mode = friend?.Presence?.Mode,
+            Hash = look.Hash, Moving = look.Animated, Mode = friend?.Presence?.Mode,
             Line = blocked ? SessionLocale.BlockedByYou.Resolve() : muted ? SessionLocale.MutedForMe.Resolve() : user.IsLocal ? PeopleLocale.You.Resolve()
                 : guest ? QuickLocale.Guest.Resolve() : friend != null ? PeopleLocale.Friend.Resolve() : string.Empty,
         };
