@@ -26,6 +26,10 @@ public class BlendShapeLink : Component
 
     public readonly Sync<int> Priority;
 
+    // the body mesh to follow by name while Source is empty, a garment made for a body it didnt ship with. taken up
+    // when the garment gets linked onto a body that has a mesh of that name
+    public readonly Sync<string> SourceName;
+
     // shapes load with their meshes after the link is made, lookups retry on this clock
     private const float RetryInterval = 1f;
 
@@ -46,6 +50,34 @@ public class BlendShapeLink : Component
         TargetShapes = new SyncFieldList<string>();
         Excluded = new SyncFieldList<string>();
         Priority = new Sync<int>(this, SkinnedMeshRenderer.BlendShapePriorityToggle - 2);
+        SourceName = new Sync<string>(this, "");
+    }
+
+    // the mesh SourceName names on the body the garment now sits on, the garment's own meshes left out. names are
+    // paths from the avatar root, ours keep the last part, the shallowest match wins -xlinka
+    internal SkinnedMeshRenderer? FindSource(Slot body, Slot garment)
+    {
+        if (Source.Target != null || string.IsNullOrWhiteSpace(SourceName.Value))
+            return null;
+        var name = SourceName.Value.Trim();
+        var leaf = name.Contains('/') ? name[(name.LastIndexOf('/') + 1)..] : name;
+        SkinnedMeshRenderer? best = null;
+        int bestDepth = int.MaxValue;
+        foreach (var renderer in body.GetComponentsInChildren<SkinnedMeshRenderer>())
+        {
+            var at = renderer.Slot;
+            if (ReferenceEquals(at, garment) || at.IsDescendantOf(garment) || !string.Equals(at.SlotName.Value, leaf, StringComparison.Ordinal))
+                continue;
+            int depth = 0;
+            for (var up = at; up != null && !ReferenceEquals(up, body); up = up.Parent)
+                depth++;
+            if (depth < bestDepth)
+            {
+                best = renderer;
+                bestDepth = depth;
+            }
+        }
+        return best;
     }
 
     public override void OnChanges()

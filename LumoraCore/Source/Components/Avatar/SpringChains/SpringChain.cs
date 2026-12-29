@@ -122,6 +122,10 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
     public readonly SyncFieldList<float2> SquishCurve;
     public readonly SyncFieldList<float2> StretchMotionCurve;
     public readonly SyncFieldList<float2> CurlCurve;
+    // the polar limit's side angle along the chain on its own, empty = it follows LimitCurve
+    public readonly SyncFieldList<float2> LimitSideCurve;
+    // share of LimitRotation's turn along the chain, a limit that leans out more toward the tip
+    public readonly SyncFieldList<float2> LimitRotationCurve;
 
     [OldName("StaticColliders")]
     public readonly SyncRefList<ISpringCollider> Colliders;
@@ -262,6 +266,8 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         SquishCurve = new SyncFieldList<float2>(this);
         StretchMotionCurve = new SyncFieldList<float2>(this);
         CurlCurve = new SyncFieldList<float2>(this);
+        LimitSideCurve = new SyncFieldList<float2>(this);
+        LimitRotationCurve = new SyncFieldList<float2>(this);
         Colliders = new SyncRefList<ISpringCollider>(this);
         MaxViewDistance = new Sync<float>(this, 0f);
         CollideWithPlayers = new Sync<bool>(this, true);
@@ -317,6 +323,7 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         public bool Middle;                // the virtual point a root turns toward when it follows all its children
         public float Along;                // 0 at the root, 1 at the deepest end
         public float ElasticityScale, DampingScale, StiffnessScale, GravityScale, InertiaScale, RadiusScale, LimitScale;
+        public float LimitSideScale, LimitTurnScale;
         public float CurlShare;
         public float CurlTurns;            // the shares from the root down to here, how far this bone has turned in all
         public bool Held;                  // on the path from the root to the caught bone
@@ -428,6 +435,8 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         SquishCurve.OnChanged += curves;
         StretchMotionCurve.OnChanged += curves;
         CurlCurve.OnChanged += curves;
+        LimitSideCurve.OnChanged += curves;
+        LimitRotationCurve.OnChanged += curves;
         // manager keeps chains sorted by update order so the batched pass matches normal dispatch order
         // changing the order has to re-sort or the pass runs in creation order
         updateOrder.OnValueChange += _ => _manager?.NoteUpdateOrderChanged();
@@ -1075,6 +1084,8 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
             p.InertiaScale = MathF.Max(Sample(InertiaCurve, t), 0f);
             p.RadiusScale = MathF.Max(Sample(RadiusCurve, t), 0f);
             p.LimitScale = MathF.Max(Sample(LimitCurve, t), 0f);
+            p.LimitSideScale = LimitSideCurve.Count > 0 ? MathF.Max(Sample(LimitSideCurve, t), 0f) : p.LimitScale;
+            p.LimitTurnScale = Sample(LimitRotationCurve, t);
             p.StretchScale = MathF.Max(Sample(StretchCurve, t), 0f);
             p.SquishScale = MathF.Max(Sample(SquishCurve, t), 0f);
             p.MotionScale = MathF.Max(Sample(StretchMotionCurve, t), 0f);
@@ -1509,14 +1520,16 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
                 // limit belongs to the parent bone, this particle is where that bone points
                 if (limit != SpringChainLimit.None)
                 {
-                    float scale = particles[parent].LimitScale;
-                    floatQ limitFrame = particles[parent].Frame * limitTurn;
+                    ref var owner = ref particles[parent];
+                    float scale = owner.LimitScale;
+                    floatQ turn = owner.LimitTurnScale == 1f ? limitTurn : floatQ.Slerp(floatQ.Identity, limitTurn, owner.LimitTurnScale);
+                    floatQ limitFrame = owner.Frame * turn;
                     // the limit sits round the curled rest, this joints own share of the curl turned into its frame
                     float3 limitAxis = p.RestDirParentSpace;
                     if (curl != 0f && p.CurlShare != 0f)
                         limitAxis = limitFrame.Inverse * (floatQ.AxisAngle(curlAxis, curl * p.CurlShare) * (limitFrame * limitAxis));
                     ApplyLimit(ref p.Pos, particles[parent].Pos, limitFrame, limitAxis,
-                        limit, limitAngle * scale, limitSide * scale);
+                        limit, limitAngle * scale, limitSide * owner.LimitSideScale);
                 }
 
                 if (stretchy)

@@ -169,7 +169,14 @@ public static class UnityMaterialBuilder
         Add(Albedo(mat, family));
         Add(NormalMap(mat, family), normal: true);
         if (EmissionOn(mat, family))
-            Add(mat.Texture("_EmissionMap", "_EmissiveMap", "_Emission"));
+            Add(GlowMap(mat, family));
+        if (family == UnityShaderFamily.LilToon)
+        {
+            if (AlphaOf(mat, family, null) != Alpha.Opaque)
+                Add(LilToonMaps.Alpha(mat, Albedo(mat, family)));
+            if (Matcap(mat, family) != null)
+                Add(mat.Texture("_MatCapBlendMask"));
+        }
         if (IsToon(family))
         {
             Add(Matcap(mat, family));
@@ -243,10 +250,18 @@ public static class UnityMaterialBuilder
     {
         var c = mat.FirstColor("_EmissionColor", "_EmissiveColor", "_Emissive_Color", "_Emission") ?? new color(0f, 0f, 0f, 1f);
         float strength = family is UnityShaderFamily.Poiyomi or UnityShaderFamily.ToonStandard ? mat.Float("_EmissionStrength", 1f) : 1f;
+        // lilToon weighs its glow by the colour's alpha and the blend slider, an HDR colour at a sliver of alpha
+        // otherwise lights the whole face up like a torch -xlinka
+        if (family == UnityShaderFamily.LilToon)
+            strength = System.Math.Clamp(c.a, 0f, 1f) * System.Math.Clamp(mat.Float("_EmissionBlend", 1f), 0f, 1f);
         if (family == UnityShaderFamily.Poiyomi && strength <= 0f && mat.Toggle("_EnableEmission"))
             strength = 1f;
         return new colorHDR(c.r * strength, c.g * strength, c.b * strength, 1f);
     }
+
+    private static UnityTextureSlot? GlowMap(UnityMaterialData mat, UnityShaderFamily family) => family == UnityShaderFamily.LilToon
+        ? LilToonMaps.Glow(mat, Albedo(mat, family))
+        : mat.Texture("_EmissionMap", "_EmissiveMap", "_Emission", "_Emissive_Tex");
 
     // Poiyomi colour adjust, a toggle over hue in turns and saturation around its middle, and lilToon's HSVG vector,
     // hue offset in turns and saturation multiplier
@@ -299,6 +314,7 @@ public static class UnityMaterialBuilder
         UnityShaderFamily.Xiexe or UnityShaderFamily.ToonStandard => mat.Texture("_Ramp"),
         UnityShaderFamily.ToonLit => null,
         UnityShaderFamily.MToon => mat.Texture("_Ramp", "_ToonRamp", "_ShadowRamp") ?? UnityToonRamps.ShadeSlot(mat),
+        UnityShaderFamily.LilToon => UnityToonRamps.LilShadeSlot(mat),
         _ => mat.Texture("_Ramp", "_ToonRamp", "_ShadowRamp"),
     };
 
@@ -446,10 +462,13 @@ public static class UnityMaterialBuilder
         var normal = NormalMap(mat, family);
         float normalScale = mat.FirstFloat("_BumpScale", "_NormalScale") ?? 1f;
         bool emission = EmissionOn(mat, family);
-        var emissionMap = emission ? mat.Texture("_EmissionMap", "_EmissiveMap", "_Emission", "_Emissive_Tex") : null;
+        var emissionMap = emission ? GlowMap(mat, family) : null;
         var emissionColor = emission ? EmissionColor(mat, family) : new colorHDR(0f, 0f, 0f, 1f);
-        if (emission && emissionMap != null && emissionColor.r + emissionColor.g + emissionColor.b < 0.001f)
+        if (emission && emissionMap != null && family != UnityShaderFamily.LilToon && emissionColor.r + emissionColor.g + emissionColor.b < 0.001f)
             emissionColor = new colorHDR(1f, 1f, 1f, 1f);
+        // a glow map that never came in leaves the surface dark, not glowing all over
+        if (emissionMap?.Guid is { } glowKey && !textures.ContainsKey(glowKey))
+            emissionColor = new colorHDR(0f, 0f, 0f, 1f);
 
         if (IsToon(family))
         {
@@ -460,7 +479,8 @@ public static class UnityMaterialBuilder
                 toon.MatcapStabilize.Value = false;
             }
             toon.BaseColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
-            toon.BaseTexture.Target = Texture(albedo)!;
+            toon.BaseTexture.Target = (family == UnityShaderFamily.LilToon && alpha != Alpha.Opaque ? Texture(LilToonMaps.Alpha(mat, albedo)) : null)
+                ?? Texture(albedo)!;
             if (albedo is { } a)
             {
                 toon.Tiling.Value = a.Scale;
@@ -526,6 +546,30 @@ public static class UnityMaterialBuilder
                         toon.MatcapMaskTilingOffset.Value = new float2(mask.Offset.x, 1f - mask.Scale.y - mask.Offset.y);
                     }
                 }
+                else if (family == UnityShaderFamily.LilToon)
+                {
+                    // alpha weighs it like the glow, the blend mask keeps it where it was painted, a lit add stays lit
+                    var t = toon.MatcapTint.Value;
+                    float weight = System.Math.Clamp(tint.a, 0f, 1f);
+                    toon.MatcapTint.Value = new colorHDR(t.r * weight, t.g * weight, t.b * weight, 1f);
+                    toon.MatcapBaseTint.Value = System.Math.Clamp(mat.Float("_MatCapMainStrength"), 0f, 1f);
+                    toon.MatcapBlend.Value = mat.Float("_MatCapBlendMode", 1f) == 3f ? MatcapBlendMode.Multiply
+                        : mat.Float("_MatCapEnableLighting", 1f) >= 0.5f ? MatcapBlendMode.Additive : MatcapBlendMode.Emission;
+                    // a lit matcap picks its mip from smoothness, worked back so it reads at the material's own blur
+                    // level, 0 = sharp
+                    if (toon.MatcapBlend.Value != MatcapBlendMode.Emission)
+                    {
+                        float capRough = 1f - System.Math.Clamp(mat.Float("_MatCapLod"), 0f, 6f) / 6f;
+                        float rough = (1.7f - MathF.Sqrt(MathF.Max(2.89f - 2.8f * capRough, 0f))) / 1.4f;
+                        toon.Smoothness.Value = System.Math.Clamp(1f - rough, 0f, 1f);
+                    }
+                    if (mat.Texture("_MatCapBlendMask") is { } mask && Texture(mask) is { } maskTexture)
+                    {
+                        toon.MatcapMask.Target = maskTexture;
+                        toon.MatcapMaskTiling.Value = mask.Scale;
+                        toon.MatcapMaskTilingOffset.Value = new float2(mask.Offset.x, 1f - mask.Scale.y - mask.Offset.y);
+                    }
+                }
             }
 
             if (family == UnityShaderFamily.Xiexe)
@@ -577,7 +621,9 @@ public static class UnityMaterialBuilder
                         break;
                     case UnityShaderFamily.LilToon:
                         toon.RimWidth.Value = System.Math.Clamp(mat.Float("_RimBorder", 0.5f), 0f, 1f);
-                        toon.RimStrength.Value = 1f;
+                        toon.RimStrength.Value = System.Math.Clamp((mat.FirstColor("_RimColor") ?? new color(1f, 1f, 1f, 1f)).a, 0f, 1f);
+                        toon.RimBaseTint.Value = System.Math.Clamp(mat.Float("_RimMainStrength"), 0f, 1f);
+                        toon.RimShadowed.Value = System.Math.Clamp(mat.Float("_RimShadowMask"), 0f, 1f);
                         break;
                     case UnityShaderFamily.ToonStandard:
                         toon.RimWidth.Value = System.Math.Clamp(1f - mat.Float("_RimRange", 0.3f), 0f, 1f);

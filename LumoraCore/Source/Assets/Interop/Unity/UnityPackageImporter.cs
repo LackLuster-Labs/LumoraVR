@@ -515,6 +515,9 @@ public static class UnityPackageImporter
             if (UnityToonRamps.Known(guid) && await UnityToonRamps.ImportAsync(guid, localDB).ConfigureAwait(false) is { } ramp)
                 lock (plan)
                     plan.Textures[guid] = new UnityTextureRef(ramp, false, true, TextureWrapMode.Clamp, TextureWrapMode.Clamp, false);
+            else if (LilToonMaps.Known(guid) && await LilToonMaps.ImportAsync(guid, archive, localDB).ConfigureAwait(false) is { } baked)
+                lock (plan)
+                    plan.Textures[guid] = new UnityTextureRef(baked, false, false, TextureWrapMode.Repeat, TextureWrapMode.Repeat, true);
             return;
         }
         if (UnityPackageArchive.IsSavedAsset(asset))
@@ -607,7 +610,7 @@ public static class UnityPackageImporter
         return string.IsNullOrEmpty(local) ? null : new Uri(local);
     }
 
-    private static (bool Normal, bool Linear, TextureWrapMode WrapU, TextureWrapMode WrapV, bool Mipmaps) TextureSettings(string? metaText)
+    internal static (bool Normal, bool Linear, TextureWrapMode WrapU, TextureWrapMode WrapV, bool Mipmaps) TextureSettings(string? metaText)
     {
         if (string.IsNullOrEmpty(metaText))
             return (false, false, TextureWrapMode.Repeat, TextureWrapMode.Repeat, true);

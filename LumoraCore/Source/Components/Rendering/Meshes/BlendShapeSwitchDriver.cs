@@ -129,6 +129,15 @@ public class BlendShapeSwitchDriver : Component
         _claimed = true;
     }
 
+    // a body-wide one finds its meshes once, a garment linked on later gets picked up on the next pass
+    internal void Rescan()
+    {
+        if (Renderer.Target != null)
+            return;
+        _resolved = false;
+        _retry = 0f;
+    }
+
     private bool TargetsChanged()
     {
         for (int i = 0; i < _targets.Count; i++)

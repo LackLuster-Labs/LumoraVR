@@ -21,8 +21,10 @@ public static partial class UnityAvatarBuilder
                 if (data == null)
                     continue;
                 var baseName = data["baseObj"]?.Text?.Trim() ?? "";
+                // a garment made for a body the package doesnt carry keeps the body mesh's name, the link takes it up
+                // once the garment is linked onto a body
                 var source = MeshNamed(baseName);
-                if (source == null)
+                if (source == null && baseName.Length == 0)
                 {
                     Skip("shape links to a base mesh not in the package");
                     continue;
@@ -41,7 +43,9 @@ public static partial class UnityAvatarBuilder
                     if (ReferenceEquals(target, source))
                         continue;
                     var link = target.Slot.AttachComponent<BlendShapeLink>();
-                    link.Source.Target = source;
+                    link.Source.Target = source!;
+                    if (source == null)
+                        link.SourceName.Value = baseName;
                     link.Target.Target = target;
                     link.AllShapes.Value = (data["includeAll"]?.Int(1) ?? 1) != 0;
                     link.IgnoreCase.Value = (data["exactMatch"]?.Int() ?? 0) == 0;
@@ -84,16 +88,21 @@ public static partial class UnityAvatarBuilder
                 Skip("shape syncs on meshes not in the package");
                 return;
             }
-            foreach (var group in bindings.Items.GroupBy(b => AvatarObject(b["ReferenceMesh"])))
+            // a mesh named by its path on a body the package doesnt carry is kept by that path too
+            foreach (var group in bindings.Items.GroupBy(b => AvatarObject(b["ReferenceMesh"]) is { } at
+                ? ((Slot?)at, "") : (null, b["ReferenceMesh"]?["referencePath"]?.Text?.Trim() ?? "")))
             {
-                var source = group.Key?.GetComponent<SkinnedMeshRenderer>();
-                if (source == null || ReferenceEquals(source, owner))
+                var source = group.Key.Item1?.GetComponent<SkinnedMeshRenderer>();
+                var path = group.Key.Item2;
+                if (source == null && path.Length == 0 || ReferenceEquals(source, owner))
                 {
                     Skip("shape syncs from meshes not in the package");
                     continue;
                 }
                 var link = owner.Slot.AttachComponent<BlendShapeLink>();
-                link.Source.Target = source;
+                link.Source.Target = source!;
+                if (source == null)
+                    link.SourceName.Value = path;
                 link.Target.Target = owner;
                 link.AllShapes.Value = false;
                 foreach (var binding in group)

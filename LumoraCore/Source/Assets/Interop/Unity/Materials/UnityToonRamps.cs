@@ -83,6 +83,25 @@ internal static class UnityToonRamps
         return new UnityTextureSlot(key, new Lumora.Core.Math.float2(1f, 1f), new Lumora.Core.Math.float2(0f, 0f));
     }
 
+    // lilToon's first shadow, its colour over the lit albedo where half lambert light drops past the border, spread
+    // over the blur. shadows switched off light flat, no shade at all
+    public static UnityTextureSlot? LilShadeSlot(UnityMaterialData mat)
+    {
+        if (!mat.HasProperty("_UseShadow"))
+            return null;
+        if (!mat.Toggle("_UseShadow"))
+            return new UnityTextureSlot(Flat, new Lumora.Core.Math.float2(1f, 1f), new Lumora.Core.Math.float2(0f, 0f));
+        var shade = mat.FirstColor("_ShadowColor") ?? new Lumora.Core.Math.color(0.82f, 0.76f, 0.85f, 1f);
+        float strength = System.Math.Clamp(mat.Float("_ShadowStrength", 1f), 0f, 1f);
+        float border = mat.Float("_ShadowBorder", 0.5f);
+        float blur = MathF.Max(mat.Float("_ShadowBlur", 0.1f), 0f);
+        float low = (border - blur * 0.5f) * 2f - 1f, high = (border + blur * 0.5f) * 2f - 1f;
+        float Share(float s) => 1f + (Decode(s) - 1f) * strength;
+        string key = string.Create(CultureInfo.InvariantCulture,
+            $"{ShadePrefix}{Share(shade.r):0.####},{Share(shade.g):0.####},{Share(shade.b):0.####},{low:0.####},{high:0.####}");
+        return new UnityTextureSlot(key, new Lumora.Core.Math.float2(1f, 1f), new Lumora.Core.Math.float2(0f, 0f));
+    }
+
     public static bool Known(string? guid) => guid != null && (Shapes.ContainsKey(guid) || guid.StartsWith(ShadePrefix, StringComparison.Ordinal));
 
     public static async Task<Uri?> ImportAsync(string guid, LocalDB? localDB)

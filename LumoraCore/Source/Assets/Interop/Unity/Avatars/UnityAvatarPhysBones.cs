@@ -63,12 +63,25 @@ public static partial class UnityAvatarBuilder
             3 => SpringChainLimit.Polar,
             _ => SpringChainLimit.None,
         };
+        chain.LimitSideCurve.Clear();
+        chain.LimitRotationCurve.Clear();
         if (chain.Limit.Value != SpringChainLimit.None)
         {
             chain.LimitAngle.Value = MathF.Max(doc["maxAngleX"]?.Float(45f) ?? 45f, 0f);
             chain.LimitAngleSide.Value = MathF.Max(doc["maxAngleZ"]?.Float(45f) ?? 45f, 0f);
-            chain.LimitRotation.Value = LimitTurn(doc["limitRotation"]);
+            chain.LimitRotation.Value = LimitTurn(Vector(doc["limitRotation"]));
             Profile(chain.LimitCurve, doc["maxAngleXCurve"], m => m);
+            // a polar limit's side angle has a curve of its own, an empty side list would ride the first one
+            if (chain.Limit.Value == SpringChainLimit.Polar)
+            {
+                Profile(chain.LimitSideCurve, doc["maxAngleZCurve"], m => m);
+                if (chain.LimitSideCurve.Count == 0 && chain.LimitCurve.Count > 0)
+                {
+                    chain.LimitSideCurve.Add(new float2(0f, 1f));
+                    chain.LimitSideCurve.Add(new float2(1f, 1f));
+                }
+            }
+            TurnProfile(chain.LimitRotationCurve, doc);
         }
 
         float stretch = doc["maxStretch"]?.Float() ?? 0f;
@@ -122,15 +135,8 @@ public static partial class UnityAvatarBuilder
     private static void Profile(SyncFieldList<float2> into, UnityNode? source, Func<float, float> map)
     {
         into.Clear();
-        if (source?["m_Curve"] is not UnitySeq keys || keys.Items.Count == 0)
+        if (CurveOf(source) is not { } curve)
             return;
-        var curve = new UnityAnimationClip.FloatCurve();
-        foreach (var key in keys.Items)
-            curve.Keys.Add(new UnityAnimationClip.Key(key["time"]?.Float() ?? 0f, key["value"]?.Float() ?? 0f,
-                key["inSlope"]?.Float() ?? 0f, key["outSlope"]?.Float() ?? 0f));
-        curve.Keys.Sort((a, b) => a.Time.CompareTo(b.Time));
-
-        const int Steps = 8;
         var points = new List<float2>(Steps + 1);
         bool flat = true;
         for (int i = 0; i <= Steps; i++)
@@ -148,12 +154,59 @@ public static partial class UnityAvatarBuilder
             into.Add(point);
     }
 
-    // pitch, yaw, roll in degrees, applied Z then X then Y, then mirrored into ours
-    private static floatQ LimitTurn(UnityNode? node)
+    private const int Steps = 8;
+
+    // keys in time order, null for an empty curve, which counts as flat at 1
+    private static UnityAnimationClip.FloatCurve? CurveOf(UnityNode? source)
     {
-        if (node == null)
-            return floatQ.Identity;
-        var e = Vector(node) * (MathF.PI / 180f);
+        if (source?["m_Curve"] is not UnitySeq keys || keys.Items.Count == 0)
+            return null;
+        var curve = new UnityAnimationClip.FloatCurve();
+        foreach (var key in keys.Items)
+            curve.Keys.Add(new UnityAnimationClip.Key(key["time"]?.Float() ?? 0f, key["value"]?.Float() ?? 0f,
+                key["inSlope"]?.Float() ?? 0f, key["outSlope"]?.Float() ?? 0f));
+        curve.Keys.Sort((a, b) => a.Time.CompareTo(b.Time));
+        return curve;
+    }
+
+    // each axis of the limit's lean has its own curve, ours scales the one whole turn. the share is the scaled turn's
+    // angle about the full turn's axis, exact while one axis carries the lean and near enough when two do -xlinka
+    private static void TurnProfile(SyncFieldList<float2> into, UnityDocument doc)
+    {
+        var x = CurveOf(doc["limitRotationXCurve"]);
+        var y = CurveOf(doc["limitRotationYCurve"]);
+        var z = CurveOf(doc["limitRotationZCurve"]);
+        if (x == null && y == null && z == null)
+            return;
+        var lean = Vector(doc["limitRotation"]);
+        var full = LimitTurn(lean);
+        var axis = new float3(full.x, full.y, full.z);
+        float fullAngle = 2f * MathF.Atan2(axis.Length, full.w);
+        if (fullAngle < 1e-4f)
+            return;
+        axis = axis.Normalized;
+        var points = new List<float2>(Steps + 1);
+        bool flat = true;
+        for (int i = 0; i <= Steps; i++)
+        {
+            float t = i / (float)Steps;
+            var at = LimitTurn(new float3(lean.x * (x?.Sample(t) ?? 1f), lean.y * (y?.Sample(t) ?? 1f), lean.z * (z?.Sample(t) ?? 1f)));
+            float share = 2f * MathF.Atan2(float3.Dot(new float3(at.x, at.y, at.z), axis), at.w) / fullAngle;
+            if (!float.IsFinite(share))
+                share = 1f;
+            flat &= MathF.Abs(share - 1f) < 1e-4f;
+            points.Add(new float2(t, share));
+        }
+        if (flat)
+            return;
+        foreach (var point in points)
+            into.Add(point);
+    }
+
+    // pitch, yaw, roll in degrees, applied Z then X then Y, then mirrored into ours
+    private static floatQ LimitTurn(float3 degrees)
+    {
+        var e = degrees * (MathF.PI / 180f);
         var q = floatQ.AxisAngle(new float3(0f, 1f, 0f), e.y)
             * floatQ.AxisAngle(new float3(1f, 0f, 0f), e.x)
             * floatQ.AxisAngle(new float3(0f, 0f, 1f), e.z);

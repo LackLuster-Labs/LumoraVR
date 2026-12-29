@@ -191,6 +191,22 @@ public class ArmatureLink : Component
                     steps.Add(done);
             }
         }
+        // shape links the garment brought for a body it didnt ship with follow this body's meshes from here on, so a
+        // body slider moves the garment with it
+        foreach (var shapes in clothing.GetComponentsInChildren<BlendShapeLink>())
+        {
+            if (shapes.FindSource(avatar, clothing) is not { } mesh)
+                continue;
+            var before = shapes.Source.Value;
+            shapes.Source.Target = mesh;
+            if (history != null)
+                steps.Add(new FieldEditUndoBatch(shapes.Source, before, shapes.Source.Value, Step, mergeable: false));
+        }
+        // the body's own shape switches meant for every mesh it wears take the garment's meshes in as well
+        foreach (var driver in OwnParts.Components<BlendShapeSwitchDriver>(avatar))
+            driver.Rescan();
+        foreach (var driver in OwnParts.Components<BlendShapeCurveDriver>(avatar))
+            driver.Rescan();
         Readout(LinkedBones, placed, steps, history);
         Readout(UnmatchedBones, unmatched.Count, steps, history);
         Readout(Unmatched, Names(unmatched, topUnmatched), steps, history);
