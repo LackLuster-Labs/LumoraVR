@@ -134,11 +134,11 @@ internal sealed class FlashLimiter
             rd.ComputeListBindComputePipeline(list, _pipeline);
             rd.ComputeListBindUniformSet(list, set, 0);
             parameters[2] = 1f;
-            rd.ComputeListSetPushConstant(list, MemoryMarshal.AsBytes(parameters), 12);
+            rd.ComputeListSetPushConstant(list, MemoryMarshal.AsBytes(parameters), 64);
             rd.ComputeListDispatch(list, 1, 1, 1);
             rd.ComputeListAddBarrier(list);
             parameters[2] = 0f;
-            rd.ComputeListSetPushConstant(list, MemoryMarshal.AsBytes(parameters), 12);
+            rd.ComputeListSetPushConstant(list, MemoryMarshal.AsBytes(parameters), 64);
             rd.ComputeListDispatch(list, (uint)(size.X + 7) / 8, (uint)(size.Y + 7) / 8, 1);
             rd.ComputeListEnd();
         }

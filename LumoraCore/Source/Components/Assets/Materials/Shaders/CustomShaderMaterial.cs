@@ -236,7 +236,6 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
 
             var shaderPath = ShaderPath.Value;
             bool suppress = UseStaticSurface;
-            bool replaceMain = suppress && string.IsNullOrWhiteSpace(shaderPath);
             if (!string.IsNullOrWhiteSpace(shaderPath))
             {
                 asset.SetCustomShader(shaderPath);
@@ -255,7 +254,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                 {
                     if (string.IsNullOrWhiteSpace(shaderPath))
                     {
-                        asset.SetCustomShaderSource(replaceMain ? StaticSurface : WithModes(validation.CompileSource));
+                        asset.SetCustomShaderSource(WithModes(validation.CompileSource));
                         mainDraws = true;
                     }
                     CheckPasses(shaderSource!, mainDraws);
@@ -276,8 +275,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
             asset.SetCustomPassSources(suppress ? Array.Empty<string>() : _passSources);
 
             // Engine shaders loaded by path still need their parameters, including UI textures.
-            if (!replaceMain)
-                ApplyParameters(asset);
+            ApplyParameters(asset);
         }
         finally
         {
