@@ -1167,8 +1167,9 @@ public sealed class InputBindingMap
             return turn == StickParts.None && fly == StickParts.None ? StickRole.WalkAndStrafe : StickRole.Custom;
         if (move == StickParts.Forward && fly == StickParts.None)
             return turn == StickParts.Sideways ? StickRole.WalkAndTurn : StickRole.WalkOnly;
+        // a turn-only stick that also moves you up/down in fly and noclip woulud be TurnOnly, one that doesn't is TurnOnlyNoUpDown - vix
         if (move == StickParts.None && turn == StickParts.Sideways)
-            return StickRole.TurnOnly;
+            return fly == StickParts.Forward ? StickRole.TurnOnly : StickRole.TurnOnlyNoUpDown;
         return StickRole.Custom;
     }
 
@@ -1186,7 +1187,7 @@ public sealed class InputBindingMap
             StickRole.WalkAndTurn or StickRole.WalkOnly => new InputBinding(stick, BindingAxis.Y, BindingAxis.Y),
             _ => null,
         };
-        InputBinding? turn = role is StickRole.WalkAndTurn or StickRole.TurnOnly ? new InputBinding(stick, BindingAxis.X) : null;
+        InputBinding? turn = role is StickRole.WalkAndTurn or StickRole.TurnOnly or StickRole.TurnOnlyNoUpDown ? new InputBinding(stick, BindingAxis.X) : null;
         InputBinding? fly = role == StickRole.TurnOnly ? new InputBinding(stick, BindingAxis.Y) : null;
 
         bool moved = Rebind(Locomotion.Move, stick, move);

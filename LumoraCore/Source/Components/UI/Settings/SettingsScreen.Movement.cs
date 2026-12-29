@@ -52,7 +52,7 @@ public sealed partial class SettingsScreen
         StickRow(path, "leftstick", "Settings.Movement.LeftStick".AsLocale("Left Stick"), Input.Chirality.Left,
             "Settings.Movement.LeftStick.Hint".AsLocale("Walk with either stick or both. Walk and Turn turns when the stick goes sideways"));
         StickRow(path, "rightstick", "Settings.Movement.RightStick".AsLocale("Right Stick"), Input.Chirality.Right,
-            "Settings.Movement.RightStick.Hint".AsLocale("Turn Only flies up and down in noclip with forward and back"));
+            "Settings.Movement.RightStick.Hint".AsLocale("Turn Only moves you up and down in fly and noclip with forward and back, Turn Only (No Up/Down) doesn't"));
         Opens(path, "handsbusy", "Settings.Movement.HandsBusy".AsLocale("Sticks While You Hold Something"),
             "Settings.Movement.HandsBusy.Hint".AsLocale("What the sticks do in VR while a hand holds something with its laser or uses a tool with Secondary"), null, inside =>
             {
@@ -114,7 +114,7 @@ public sealed partial class SettingsScreen
     }
 
     private static readonly StickRole[] StickRoleOrder =
-        { StickRole.WalkAndStrafe, StickRole.WalkAndTurn, StickRole.TurnOnly, StickRole.WalkOnly };
+        { StickRole.WalkAndStrafe, StickRole.WalkAndTurn, StickRole.TurnOnly, StickRole.TurnOnlyNoUpDown, StickRole.WalkOnly };
 
     private void StickRow(string path, string key, LocaleText label, Input.Chirality side, LocaleText hint)
     {
@@ -125,6 +125,7 @@ public sealed partial class SettingsScreen
                 "Settings.Movement.Stick.WalkAndStrafe".AsLocale("Walk and Strafe").Resolve(),
                 "Settings.Movement.Stick.WalkAndTurn".AsLocale("Walk and Turn").Resolve(),
                 "Settings.Movement.Stick.TurnOnly".AsLocale("Turn Only").Resolve(),
+                "Settings.Movement.Stick.TurnOnlyNoUpDown".AsLocale("Turn Only (No Up/Down)").Resolve(),
                 "Settings.Movement.Stick.WalkOnly".AsLocale("Walk Only").Resolve(),
             },
             Read = () => Engine.Current?.InputInterface?.Actions is { } map
