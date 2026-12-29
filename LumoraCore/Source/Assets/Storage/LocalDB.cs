@@ -26,6 +26,9 @@ public class LocalDB : IDisposable
     }
 
     private readonly string _basePath;
+    // the blobs and caches, the data folder's own LocalDB unless this machine moved them. the index and machine id
+    // always stay in _basePath -xlinka
+    private readonly string _cacheRoot;
     private readonly string _machineId;
     private readonly Dictionary<string, LocalAssetRecord> _assetRecords = new();
     // rows by table and id, kept apart from assets so a row never resolves as a file
@@ -77,13 +80,16 @@ public class LocalDB : IDisposable
 
     public string BasePath => _basePath;
 
+    public string CacheRoot => _cacheRoot;
+
     // done once the index is read. engine kicks the read off unawaited so no rows or records before this
     public Task Ready => _ready.Task;
 
-    public LocalDB(string? dbPath = null)
+    public LocalDB(string? dbPath = null, string? cacheRoot = null)
     {
         LocalEncryption.WireSealedStorage();
         _basePath = dbPath ?? GetDefaultBasePath();
+        _cacheRoot = cacheRoot ?? _basePath;
         _machineId = GetOrCreateMachineId();
     }
 
@@ -99,7 +105,8 @@ public class LocalDB : IDisposable
 
         _initialized = true;
         _ready.TrySetResult();
-        Logger.Log($"LocalDB: Initialized at '{_basePath}' with machine ID '{_machineId}'");
+        Logger.Log($"LocalDB: Initialized at '{_basePath}' with machine ID '{_machineId}'"
+            + (string.Equals(_cacheRoot, _basePath, StringComparison.Ordinal) ? "" : $", cache in '{_cacheRoot}'"));
 
         // engine hardly ever reaches Dispose so sweep here. stale only, another instance on this folder might be writing
         _ = Task.Run(() => CleanupTempFiles(TimeSpan.FromHours(1)));
@@ -979,20 +986,20 @@ public class LocalDB : IDisposable
         return Lumora.Core.Persistence.PathResolver.Resolve("LocalDB");
     }
 
-    private string GetAssetCachePath() => Path.Combine(_basePath, "Assets");
-    private string GetTempPath() => Path.Combine(_basePath, "Temp");
+    private string GetAssetCachePath() => Path.Combine(_cacheRoot, "Assets");
+    private string GetTempPath() => Path.Combine(_cacheRoot, "Temp");
 
     // this machines GPU stack only, never content-addressed or transferred. deleting it just costs a recompress -xlinka
     public string GetGpuCachePath()
     {
-        var path = Path.Combine(_basePath, "GpuCache");
+        var path = Path.Combine(_cacheRoot, "GpuCache");
         try { Directory.CreateDirectory(path); } catch { /* first use recreates it */ }
         return path;
     }
 
     public string GetMeshCachePath()
     {
-        var path = Path.Combine(_basePath, "MeshLod");
+        var path = Path.Combine(_cacheRoot, "MeshLod");
         try { Directory.CreateDirectory(path); } catch { /* first use recreates it */ }
         return path;
     }
@@ -1000,7 +1007,7 @@ public class LocalDB : IDisposable
     // built collider shapes for this machines engine build, see ShapeBuildCache
     public string GetShapeCachePath()
     {
-        var path = Path.Combine(_basePath, "Shapes");
+        var path = Path.Combine(_cacheRoot, "Shapes");
         try { Directory.CreateDirectory(path); } catch { /* first use recreates it */ }
         return path;
     }

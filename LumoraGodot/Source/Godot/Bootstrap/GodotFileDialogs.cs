@@ -35,6 +35,9 @@ public sealed class GodotFileDialogs : IFileDialogs
 	public bool PickOpen(string title, string folder, string filter, Action<string?> done)
 		=> Show(title, folder, string.Empty, filter, DisplayServer.FileDialogMode.OpenFile, done);
 
+	public bool PickFolder(string title, string folder, Action<string?> done)
+		=> Show(title, folder, string.Empty, string.Empty, DisplayServer.FileDialogMode.OpenDir, done);
+
 	private static bool Show(string title, string folder, string fileName, string filter,
 		DisplayServer.FileDialogMode mode, Action<string?> done)
 	{

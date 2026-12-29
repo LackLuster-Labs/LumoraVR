@@ -23,6 +23,9 @@ internal sealed class MainThreadFileDialogs : IFileDialogs
     public bool PickOpen(string title, string folder, string filter, Action<string?> done)
         => WorldStepper.RunOnMain(() => _inner.PickOpen(title, folder, filter, Between(done)));
 
+    public bool PickFolder(string title, string folder, Action<string?> done)
+        => WorldStepper.RunOnMain(() => _inner.PickFolder(title, folder, Between(done)));
+
     private static Action<string?> Between(Action<string?> done)
         => done == null ? null! : path => WorldStepper.PostToMain(() => done(path));
 }

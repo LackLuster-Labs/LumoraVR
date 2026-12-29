@@ -10,4 +10,7 @@ namespace Lumora.Core.Input;
 public interface IBrowserOpener
 {
     bool Open(Uri address);
+
+    // a folder of ours in the system's file manager, on the desktop even when in a headset
+    bool OpenFolder(string folder) => false;
 }

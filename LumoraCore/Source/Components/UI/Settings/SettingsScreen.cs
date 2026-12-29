@@ -319,6 +319,7 @@ public sealed partial class SettingsScreen : DashboardScreen
             RefreshNodeChoice(delta: RefreshInterval);
         CloudTick();
         ServersTick();
+        CacheTick();
         FollowPages();
         _entryView?.RefreshValues();
     }

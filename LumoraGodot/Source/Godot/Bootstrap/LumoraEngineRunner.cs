@@ -1323,6 +1323,14 @@ public partial class LumoraEngineRunner : Node
 			// Steam is already initialized here, early in _Ready -xlinka
 			RegisterNetworkManagers();
 
+			// before InitializeAsync opens the downloads cache and before LocalDB, a moved cache folder switches over here
+			if (!_serverMode)
+			{
+				Lumora.Core.Assets.CacheLocation.Resolve();
+				if (Lumora.Core.Assets.CacheLocation.Custom)
+					Lumora.Core.Engine.CacheFolder = Lumora.Core.Assets.CacheLocation.DownloadsFolder;
+			}
+
 			LumoraLogger.Debug("LumoraEngineRunner: Calling Engine.InitializeAsync()...");
 			await _engine.InitializeAsync();
 
@@ -1522,8 +1530,9 @@ public partial class LumoraEngineRunner : Node
 			_inputInterface.RegisterInputDriver(new ChatOscBridge());
 		LumoraLogger.Log($"Input drivers: keyboard={_keyboardDriver.GetType().Name}, mouse={_mouseDriver.GetType().Name}, gamepad={_gamepadDriver.ConnectedPadCount} pad(s), vr={_vrDriver.VRSystemName}, active={_vrDriver.IsVRActive}");
 
-		_localDB = new LocalDB();
+		_localDB = new LocalDB(cacheRoot: Lumora.Core.Assets.CacheLocation.Root);
 		_ = _localDB.InitializeAsync();
+		Lumora.Core.Assets.CacheMover.AfterStart();
 
 		// wires LocalDB into Engine for local:// URI resolution
 		if (_engine != null)
@@ -1609,6 +1618,19 @@ public partial class LumoraEngineRunner : Node
 				var error = OS.ShellOpen(text);
 				if (error != Error.Ok)
 					LumoraLogger.Warn($"Browser: couldn't open {host}: {error}");
+			}).CallDeferred();
+			return true;
+		}
+
+		public bool OpenFolder(string folder)
+		{
+			if (string.IsNullOrEmpty(folder) || !System.IO.Directory.Exists(folder))
+				return false;
+			Callable.From(() =>
+			{
+				var error = OS.ShellOpen(folder);
+				if (error != Error.Ok)
+					LumoraLogger.Warn($"Folder: couldn't open the file manager: {error}");
 			}).CallDeferred();
 			return true;
 		}

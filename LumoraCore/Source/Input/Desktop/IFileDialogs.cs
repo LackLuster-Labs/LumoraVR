@@ -12,4 +12,6 @@ public interface IFileDialogs
     bool PickSave(string title, string folder, string fileName, string filter, Action<string?> done);
 
     bool PickOpen(string title, string folder, string filter, Action<string?> done);
+
+    bool PickFolder(string title, string folder, Action<string?> done) => false;
 }
