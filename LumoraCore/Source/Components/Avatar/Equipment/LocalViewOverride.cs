@@ -16,16 +16,16 @@ public class LocalViewOverride : ImplementableComponent<IHook>
 
     public readonly Sync<ViewContext> Context = new();
 
-    public readonly Sync<bool>   HasPositionOverride = new();
+    public readonly Sync<bool> HasPositionOverride = new();
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> PositionOverride    = new();
+    public readonly Sync<float3> PositionOverride = new();
 
-    public readonly Sync<bool>   HasRotationOverride = new();
-    public readonly Sync<floatQ> RotationOverride    = new();
+    public readonly Sync<bool> HasRotationOverride = new();
+    public readonly Sync<floatQ> RotationOverride = new();
 
     // float3.Zero hides in this context, mesh stops drawing but keeps casting
-    public readonly Sync<bool>   HasScaleOverride = new();
-    public readonly Sync<float3> ScaleOverride    = new();
+    public readonly Sync<bool> HasScaleOverride = new();
+    public readonly Sync<float3> ScaleOverride = new();
 
     // meshes a hide collapses this slot's bones in. empty = every skinned mesh rigged to this slot or below, looked
     // up each time the hide comes on
@@ -165,9 +165,9 @@ public class LocalViewOverride : ImplementableComponent<IHook>
     public override void OnInit()
     {
         base.OnInit();
-        Context.Value          = ViewContext.UserView;
+        Context.Value = ViewContext.UserView;
         RotationOverride.Value = floatQ.Identity;
-        ScaleOverride.Value    = float3.One;
+        ScaleOverride.Value = float3.One;
     }
 
     // the hook also gates on external camera since third-person/free-cam shows the full avatar, poke it when that

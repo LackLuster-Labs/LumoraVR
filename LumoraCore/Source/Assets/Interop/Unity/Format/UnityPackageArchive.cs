@@ -101,17 +101,17 @@ public sealed class UnityPackageArchive : IDisposable
                         metas[guid] = ReadSmallText(entry.DataStream, 4 * 1024 * 1024);
                         break;
                     case "asset":
-                    {
-                        long size = entry.Length;
-                        if (TotalBytes + size > MaxTotalBytes)
-                            throw new InvalidDataException("The package unpacks to more than the import limit.");
-                        string target = System.IO.Path.Combine(staging, guid);
-                        using (var output = System.IO.File.Create(target))
-                            entry.DataStream.CopyTo(output);
-                        TotalBytes += size;
-                        staged[guid] = (target, size);
-                        break;
-                    }
+                        {
+                            long size = entry.Length;
+                            if (TotalBytes + size > MaxTotalBytes)
+                                throw new InvalidDataException("The package unpacks to more than the import limit.");
+                            string target = System.IO.Path.Combine(staging, guid);
+                            using (var output = System.IO.File.Create(target))
+                                entry.DataStream.CopyTo(output);
+                            TotalBytes += size;
+                            staged[guid] = (target, size);
+                            break;
+                        }
                 }
             }
         }

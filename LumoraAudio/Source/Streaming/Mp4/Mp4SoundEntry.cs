@@ -119,11 +119,11 @@ internal static class Mp4SoundEntry
             case 0x66:
             case 0x67:
             case 0x68:
-            {
-                if (specificLength == 0)
-                    return Guess(objectType == 0x40 ? 1 : objectType - 0x66, rate, channels, name, out error);
-                return AacConfig.TryParse(bytes.AsSpan(specificStart, specificLength), out error);
-            }
+                {
+                    if (specificLength == 0)
+                        return Guess(objectType == 0x40 ? 1 : objectType - 0x66, rate, channels, name, out error);
+                    return AacConfig.TryParse(bytes.AsSpan(specificStart, specificLength), out error);
+                }
             case 0x69:
             case 0x6B:
                 error = $"this {name} holds MP3 sound, which can't be read here.";

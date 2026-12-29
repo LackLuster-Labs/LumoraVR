@@ -11,5 +11,5 @@ public sealed class RGBToBW : ShaderNode
 {
     [Glsl("dot({color}.rgb, vec3(0.2126, 0.7152, 0.0722))")]
     [return: Port("value")]
-    public static float Run([GlslDefault("vec4(1.0)")] [Port("color")] color source) => throw GpuOnly;
+    public static float Run([GlslDefault("vec4(1.0)")][Port("color")] color source) => throw GpuOnly;
 }

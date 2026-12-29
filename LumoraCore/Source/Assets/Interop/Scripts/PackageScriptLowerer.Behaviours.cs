@@ -185,21 +185,21 @@ public sealed partial class PackageScriptLowerer
             switch (slot.Kind)
             {
                 case "field get":
-                {
-                    var value = Convert(FieldRead(slot.Member.Name, context, slot.Member.Line), slot.Returns, context, slot.Member.Line);
-                    var back = new LoomReturnStatement();
-                    if ((value.Expr ?? DefaultLiteral(slot.Returns)) is { } read)
-                        back.Arguments.Add(new LoomArgument { Name = slot.Results[0].Port, Value = read });
-                    context.Emit(back);
-                    break;
-                }
+                    {
+                        var value = Convert(FieldRead(slot.Member.Name, context, slot.Member.Line), slot.Returns, context, slot.Member.Line);
+                        var back = new LoomReturnStatement();
+                        if ((value.Expr ?? DefaultLiteral(slot.Returns)) is { } read)
+                            back.Arguments.Add(new LoomArgument { Name = slot.Results[0].Port, Value = read });
+                        context.Emit(back);
+                        break;
+                    }
                 case "field set":
-                {
-                    var given = new Val(Port(new LoomNameExpression { Name = slot.Alias }, slot.Parameters[0].Port), slot.Parameters[0].Type);
-                    if (!Watched(slot.Member.Name, given.Expr!, context))
-                        StoreMember(slot.Member.Name, given, context, slot.Member.Line);
-                    break;
-                }
+                    {
+                        var given = new Val(Port(new LoomNameExpression { Name = slot.Alias }, slot.Parameters[0].Port), slot.Parameters[0].Type);
+                        if (!Watched(slot.Member.Name, given.Expr!, context))
+                            StoreMember(slot.Member.Name, given, context, slot.Member.Line);
+                        break;
+                    }
                 case "named":
                     NamedEntries(slot, context);
                     break;

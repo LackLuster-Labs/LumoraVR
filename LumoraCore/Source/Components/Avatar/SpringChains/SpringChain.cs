@@ -1720,31 +1720,31 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         switch (shape)
         {
             case SpringChainLimit.Cone:
-            {
-                float sideways = MathF.Sqrt(px * px + pz * pz);
-                if (MathF.Atan2(sideways, along) <= angle)
-                    return;
-                float3 away = sideways > 1e-6f ? (x * px + z * pz) / sideways : z;
-                limited = b * MathF.Cos(angle) + away * MathF.Sin(angle);
-                break;
-            }
+                {
+                    float sideways = MathF.Sqrt(px * px + pz * pz);
+                    if (MathF.Atan2(sideways, along) <= angle)
+                        return;
+                    float3 away = sideways > 1e-6f ? (x * px + z * pz) / sideways : z;
+                    limited = b * MathF.Cos(angle) + away * MathF.Sin(angle);
+                    break;
+                }
             case SpringChainLimit.Hinge:
-            {
-                float turn = System.Math.Clamp(MathF.Atan2(pz, along), -angle, angle);
-                limited = b * MathF.Cos(turn) + z * MathF.Sin(turn);
-                break;
-            }
+                {
+                    float turn = System.Math.Clamp(MathF.Atan2(pz, along), -angle, angle);
+                    limited = b * MathF.Cos(turn) + z * MathF.Sin(turn);
+                    break;
+                }
             default:
-            {
-                float pitch = MathF.Atan2(pz, along);
-                float yaw = MathF.Asin(System.Math.Clamp(px, -1f, 1f));
-                if (MathF.Abs(pitch) <= angle && MathF.Abs(yaw) <= side)
-                    return;
-                pitch = System.Math.Clamp(pitch, -angle, angle);
-                yaw = System.Math.Clamp(yaw, -side, side);
-                limited = (b * MathF.Cos(pitch) + z * MathF.Sin(pitch)) * MathF.Cos(yaw) + x * MathF.Sin(yaw);
-                break;
-            }
+                {
+                    float pitch = MathF.Atan2(pz, along);
+                    float yaw = MathF.Asin(System.Math.Clamp(px, -1f, 1f));
+                    if (MathF.Abs(pitch) <= angle && MathF.Abs(yaw) <= side)
+                        return;
+                    pitch = System.Math.Clamp(pitch, -angle, angle);
+                    yaw = System.Math.Clamp(yaw, -side, side);
+                    limited = (b * MathF.Cos(pitch) + z * MathF.Sin(pitch)) * MathF.Cos(yaw) + x * MathF.Sin(yaw);
+                    break;
+                }
         }
         position = anchor + frame * limited * length;
     }

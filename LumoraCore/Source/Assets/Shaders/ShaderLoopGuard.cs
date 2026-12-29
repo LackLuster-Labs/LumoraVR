@@ -90,7 +90,10 @@ internal sealed class ShaderLoopGuard
                 int tail = End(i + 1, depth + 1);
                 int semi = After(tail + 1);
                 return At(tail) == "while" && At(tail + 1) == "(" && At(semi) == ";" ? semi + 1 : -1;
-            case "if": case "for": case "while": case "switch":
+            case "if":
+            case "for":
+            case "while":
+            case "switch":
                 if (At(i + 1) != "(")
                     return -1;
                 int end = End(After(i + 1), depth + 1);

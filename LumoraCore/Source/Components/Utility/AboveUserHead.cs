@@ -168,8 +168,14 @@ public class AboveUserHead : Component
                 var bone = renderer.ResolveBone(mesh, i);
                 if (bone == null || bone.IsDestroyed || (bone != head && !bone.IsDescendantOf(head)))
                     continue;
-                part ??= new HeadPart { Renderer = renderer, Mesh = mesh, ClearCount = mesh.ClearCount,
-                    BindingVersion = renderer.BoneBindingVersion, Asked = new bool[count] };
+                part ??= new HeadPart
+                {
+                    Renderer = renderer,
+                    Mesh = mesh,
+                    ClearCount = mesh.ClearCount,
+                    BindingVersion = renderer.BoneBindingVersion,
+                    Asked = new bool[count]
+                };
                 part.Asked[i] = true;
                 part.Bones.Add((i, bone));
             }

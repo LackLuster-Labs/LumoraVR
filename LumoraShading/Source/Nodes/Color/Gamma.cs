@@ -11,5 +11,5 @@ public sealed class Gamma : ShaderNode
 {
     [Glsl("vec4(pow(max({color}.rgb, vec3(0.0)), vec3({gamma})), {color}.a)")]
     [return: Port("result")]
-    public static color Run([GlslDefault("vec4(1.0)")] [Port("color")] color source, float gamma = 1f) => throw GpuOnly;
+    public static color Run([GlslDefault("vec4(1.0)")][Port("color")] color source, float gamma = 1f) => throw GpuOnly;
 }

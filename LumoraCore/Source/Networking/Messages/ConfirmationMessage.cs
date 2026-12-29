@@ -30,11 +30,11 @@ public class ConfirmationMessage
         writer.Write(ClientStateVersion);
         writer.Write(Records.Count);
 
-		foreach (var record in Records)
-		{
-			writer.WriteRefID(record.TargetID);
-			writer.Write(record.MemberIndex);
-			writer.Write(record.Accepted);
+        foreach (var record in Records)
+        {
+            writer.WriteRefID(record.TargetID);
+            writer.Write(record.MemberIndex);
+            writer.Write(record.Accepted);
 
             if (!record.Accepted)
             {
@@ -55,15 +55,15 @@ public class ConfirmationMessage
             ClientStateVersion = reader.ReadUInt64()
         };
 
-		int recordCount = reader.ReadInt32();
-		for (int i = 0; i < recordCount; i++)
-		{
-			var record = new ConfirmationRecord
-			{
-				TargetID = reader.ReadRefID(),
-				MemberIndex = reader.ReadInt32(),
-				Accepted = reader.ReadBoolean()
-			};
+        int recordCount = reader.ReadInt32();
+        for (int i = 0; i < recordCount; i++)
+        {
+            var record = new ConfirmationRecord
+            {
+                TargetID = reader.ReadRefID(),
+                MemberIndex = reader.ReadInt32(),
+                Accepted = reader.ReadBoolean()
+            };
 
             if (!record.Accepted)
             {
@@ -79,9 +79,9 @@ public class ConfirmationMessage
     }
 }
 
-	public class ConfirmationRecord
-	{
-	public RefID TargetID { get; set; }
+public class ConfirmationRecord
+{
+    public RefID TargetID { get; set; }
 
     public int MemberIndex { get; set; }
 

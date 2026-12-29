@@ -1761,13 +1761,13 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         MoveUnder(newParent);
     }
 
-	public void Initialize(World world)
-	{
-		if (world == null)
-			throw new ArgumentNullException(nameof(world));
+    public void Initialize(World world)
+    {
+        if (world == null)
+            throw new ArgumentNullException(nameof(world));
 
         IsInInitPhase = true;
-		base.Initialize(world, _parent);
+        base.Initialize(world, _parent);
         EndInitializationStageForMembers();
 
         // mark sync members dirty after registration, values set before Initialize() didnt invalidate since World was null
@@ -1792,13 +1792,13 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         RegisterExistingComponents();
         InitializeHook();
         EndInitPhase();
-	}
+    }
 
     // sync thread: defer scene hook initialization to the main thread - xlinka
-	internal void InitializeFromReplicator(World world, RefID assignedId)
-	{
-		if (world == null)
-			throw new ArgumentNullException(nameof(world));
+    internal void InitializeFromReplicator(World world, RefID assignedId)
+    {
+        if (world == null)
+            throw new ArgumentNullException(nameof(world));
 
         var refController = world.ReferenceController;
         if (refController == null)
@@ -1988,8 +1988,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     #region Component Methods
 
-	public T AttachComponent<T>() where T : Component, new()
-	{
+    public T AttachComponent<T>() where T : Component, new()
+    {
         if (World == null)
         {
             var component = new T();
@@ -2003,10 +2003,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return base.AttachComponent<T>();
     }
 
-	public Component AttachComponent(Type componentType)
-	{
-		if (!typeof(Component).IsAssignableFrom(componentType))
-			throw new ArgumentException("Type must derive from Component", nameof(componentType));
+    public Component AttachComponent(Type componentType)
+    {
+        if (!typeof(Component).IsAssignableFrom(componentType))
+            throw new ArgumentException("Type must derive from Component", nameof(componentType));
 
         if (World == null)
         {
@@ -2019,7 +2019,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
 
         return base.AttachComponent(componentType);
-	}
+    }
 
     public T GetOrAttachComponent<T>() where T : Component, new()
     {
@@ -2292,13 +2292,13 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-	public new void RemoveComponent(Component component)
-	{
+    public new void RemoveComponent(Component component)
+    {
         if (component == null)
             return;
 
         base.RemoveComponent(component);
-	}
+    }
 
     public void RemoveComponents<T>() where T : Component
     {
@@ -4596,8 +4596,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             }
         }
 
-		_children.Clear();
-		_localChildren.Clear();
+        _children.Clear();
+        _localChildren.Clear();
 
         _parent?.DetachChildInternal(this);
 

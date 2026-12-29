@@ -33,7 +33,7 @@ public partial class XRModeManager : Node
     private bool _runtimeGoneLogged;
 
     private bool _initialized = false;
-    private bool _switching   = false;
+    private bool _switching = false;
     private bool _toggleQueued = false;
     private bool? _queuedVRTarget;
     private ulong _lastSwitchMsec = 0;
@@ -60,22 +60,22 @@ public partial class XRModeManager : Node
 
     // REFERENCES (provided at Initialize)
     private Lumora.Core.Engine _engine = null!;
-    private HeadOutput         _headOutput = null!;
-    private InputInterface     _inputInterface = null!;
-    private Camera3D           _mainCamera = null!;
-    private GodotVRDriver      _vrDriver = null!;
+    private HeadOutput _headOutput = null!;
+    private InputInterface _inputInterface = null!;
+    private Camera3D _mainCamera = null!;
+    private GodotVRDriver _vrDriver = null!;
 
     // MANAGED INPUT NODES
     // desktop-only scene overlays. VR has no per-mode node, controller and head poses go through the InputInterface
     // drivers -xlinka
-    private DesktopInput             _desktopInput = null!;
-    private DesktopCameraController  _desktopCamera = null!;
+    private DesktopInput _desktopInput = null!;
+    private DesktopCameraController _desktopCamera = null!;
 
     // XR SCENE NODES
     // Bootstrap.tscn owns the XR sub-tree, these are refs
     private XROrigin3D _xrOrigin = null!;
     private XRCamera3D _xrCamera = null!;
-    private Viewport   _xrViewport = null!;
+    private Viewport _xrViewport = null!;
 
 
     //  KEY DETECTION
@@ -88,22 +88,22 @@ public partial class XRModeManager : Node
     // call this once after the engine is fully ready
     public void Initialize(
         Lumora.Core.Engine engine,
-        HeadOutput         headOutput,
-        InputInterface     inputInterface,
-        Camera3D           mainCamera,
-        GodotVRDriver      vrDriver,
-        bool               startingInVR,
-        bool               allowAutoVr = true)
+        HeadOutput headOutput,
+        InputInterface inputInterface,
+        Camera3D mainCamera,
+        GodotVRDriver vrDriver,
+        bool startingInVR,
+        bool allowAutoVr = true)
     {
         _autoVrAllowed = allowAutoVr;
-        _engine         = engine;
-        _headOutput     = headOutput;
+        _engine = engine;
+        _headOutput = headOutput;
         _inputInterface = inputInterface;
-        _mainCamera     = mainCamera;
-        _vrDriver       = vrDriver;
-        IsVRActive      = startingInVR;
-        Instance        = this;
-        _xrAvailable    = startingInVR;
+        _mainCamera = mainCamera;
+        _vrDriver = vrDriver;
+        IsVRActive = startingInVR;
+        Instance = this;
+        _xrAvailable = startingInVR;
 
         // Bootstrap.tscn XR nodes live for the whole process
         // look up via CurrentScene cos XRModeManager is added at runtime with no Owner so GetNode("%X") from this
@@ -127,7 +127,7 @@ public partial class XRModeManager : Node
         ModeChanged?.Invoke(startingInVR);
 
         var keyHint = OS.HasFeature("editor") ? "Shift+F8 (editor)" : "F8";
-        LumoraLogger.Log($"XRModeManager: Initialized. Mode={( startingInVR ? "VR" : "Desktop" )}");
+        LumoraLogger.Log($"XRModeManager: Initialized. Mode={(startingInVR ? "VR" : "Desktop")}");
         LumoraLogger.Debug($"XRModeManager: Press {keyHint} at any time to toggle between Desktop and VR.");
         if (!IsStandalone)
             LumoraLogger.Debug("XRModeManager: Press F9 to re-detect a headset plugged in after launch "

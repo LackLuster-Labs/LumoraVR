@@ -431,35 +431,35 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         switch (Str(data, "eventType"))
         {
             case "StreamStateChanged":
-            {
-                var active = Bool(payload, "outputActive") ?? false;
-                lock (_state)
                 {
-                    if (!ReferenceEquals(_session, session))
-                        return;
-                    _streaming = active;
-                    _streamState = Str(payload, "outputState");
-                    _streamDuration = active ? _streamDuration ?? TimeSpan.Zero : null;
+                    var active = Bool(payload, "outputActive") ?? false;
+                    lock (_state)
+                    {
+                        if (!ReferenceEquals(_session, session))
+                            return;
+                        _streaming = active;
+                        _streamState = Str(payload, "outputState");
+                        _streamDuration = active ? _streamDuration ?? TimeSpan.Zero : null;
+                    }
+                    RaiseStateChanged();
+                    break;
                 }
-                RaiseStateChanged();
-                break;
-            }
             case "RecordStateChanged":
-            {
-                var active = Bool(payload, "outputActive") ?? false;
-                lock (_state)
                 {
-                    if (!ReferenceEquals(_session, session))
-                        return;
-                    _recording = active;
-                    _recordState = Str(payload, "outputState");
-                    _recordDuration = active ? _recordDuration ?? TimeSpan.Zero : null;
-                    if (Str(payload, "outputPath") is { Length: > 0 } path)
-                        _recordingPath = path;
+                    var active = Bool(payload, "outputActive") ?? false;
+                    lock (_state)
+                    {
+                        if (!ReferenceEquals(_session, session))
+                            return;
+                        _recording = active;
+                        _recordState = Str(payload, "outputState");
+                        _recordDuration = active ? _recordDuration ?? TimeSpan.Zero : null;
+                        if (Str(payload, "outputPath") is { Length: > 0 } path)
+                            _recordingPath = path;
+                    }
+                    RaiseStateChanged();
+                    break;
                 }
-                RaiseStateChanged();
-                break;
-            }
             case "ExitStarted":
                 session.ObsExiting = true;
                 break;

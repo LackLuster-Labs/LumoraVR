@@ -2011,36 +2011,36 @@ internal static partial class PackageNodeTable
                     Dst(rgb, "b");
                     break;
                 case "Soft":
-                {
-                    string rest = s.Add("Subtract", "colorHDR,colorHDR");
-                    s.Set(rest, "a", new[] { 1d, 1d, 1d, 1d });
-                    Dst(rest, "b");
-                    string scaled = s.Add("Multiply", "colorHDR,colorHDR");
-                    Src(scaled, "a");
-                    s.Wire(rest, "result", scaled, "b");
-                    rgb = s.Add("Add", "colorHDR,colorHDR");
-                    s.Wire(scaled, "result", rgb, "a");
-                    Dst(rgb, "b");
-                    break;
-                }
+                    {
+                        string rest = s.Add("Subtract", "colorHDR,colorHDR");
+                        s.Set(rest, "a", new[] { 1d, 1d, 1d, 1d });
+                        Dst(rest, "b");
+                        string scaled = s.Add("Multiply", "colorHDR,colorHDR");
+                        Src(scaled, "a");
+                        s.Wire(rest, "result", scaled, "b");
+                        rgb = s.Add("Add", "colorHDR,colorHDR");
+                        s.Wire(scaled, "result", rgb, "a");
+                        Dst(rgb, "b");
+                        break;
+                    }
                 default:
-                {
-                    string share = s.Add("Clamp", "float,float,float");
-                    s.Wire(srcSplit, "a", share, "value");
-                    string left = s.Add("Subtract", "float,float");
-                    s.Set(left, "a", 1d);
-                    s.Wire(share, "result", left, "b");
-                    string front = s.Add("Multiply", "colorHDR,float");
-                    Src(front, "a");
-                    s.Wire(share, "result", front, "b");
-                    string back = s.Add("Multiply", "colorHDR,float");
-                    Dst(back, "a");
-                    s.Wire(left, "result", back, "b");
-                    rgb = s.Add("Add", "colorHDR,colorHDR");
-                    s.Wire(front, "result", rgb, "a");
-                    s.Wire(back, "result", rgb, "b");
-                    break;
-                }
+                    {
+                        string share = s.Add("Clamp", "float,float,float");
+                        s.Wire(srcSplit, "a", share, "value");
+                        string left = s.Add("Subtract", "float,float");
+                        s.Set(left, "a", 1d);
+                        s.Wire(share, "result", left, "b");
+                        string front = s.Add("Multiply", "colorHDR,float");
+                        Src(front, "a");
+                        s.Wire(share, "result", front, "b");
+                        string back = s.Add("Multiply", "colorHDR,float");
+                        Dst(back, "a");
+                        s.Wire(left, "result", back, "b");
+                        rgb = s.Add("Add", "colorHDR,colorHDR");
+                        s.Wire(front, "result", rgb, "a");
+                        s.Wire(back, "result", rgb, "b");
+                        break;
+                    }
             }
             string lanes = s.Add("SplitColor", "colorHDR");
             s.Wire(rgb, "result", lanes, "value");

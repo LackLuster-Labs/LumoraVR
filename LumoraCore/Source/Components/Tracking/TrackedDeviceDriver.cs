@@ -10,7 +10,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-[DefaultUpdateOrder(-1000000)] 
+[DefaultUpdateOrder(-1000000)]
 public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
 {
     public readonly Sync<int> DeviceIndex = null!;

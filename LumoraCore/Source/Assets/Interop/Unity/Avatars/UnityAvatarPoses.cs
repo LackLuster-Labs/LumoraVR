@@ -202,23 +202,23 @@ public static partial class UnityAvatarBuilder
                 switch (binding.Attribute)
                 {
                     case "position":
-                    {
-                        var rest = slot.LocalPosition.Value;
-                        Switch(slot.LocalPosition, hasOff ? Mirror(offValue) / _unit : rest, hasOn ? Mirror(onValue) / _unit : rest, sw, host);
-                        break;
-                    }
+                        {
+                            var rest = slot.LocalPosition.Value;
+                            Switch(slot.LocalPosition, hasOff ? Mirror(offValue) / _unit : rest, hasOn ? Mirror(onValue) / _unit : rest, sw, host);
+                            break;
+                        }
                     case "scale":
-                    {
-                        var rest = slot.LocalScale.Value;
-                        Switch(slot.LocalScale, hasOff ? offValue : rest, hasOn ? onValue : rest, sw, host);
-                        break;
-                    }
+                        {
+                            var rest = slot.LocalScale.Value;
+                            Switch(slot.LocalScale, hasOff ? offValue : rest, hasOn ? onValue : rest, sw, host);
+                            break;
+                        }
                     case "euler":
-                    {
-                        var rest = slot.LocalRotation.Value;
-                        Switch(slot.LocalRotation, hasOff ? EulerDegrees(offValue) : rest, hasOn ? EulerDegrees(onValue) : rest, sw, host);
-                        break;
-                    }
+                        {
+                            var rest = slot.LocalRotation.Value;
+                            Switch(slot.LocalRotation, hasOff ? EulerDegrees(offValue) : rest, hasOn ? EulerDegrees(onValue) : rest, sw, host);
+                            break;
+                        }
                 }
             }
             foreach (var binding in on.Rotations.Keys.Union(off.Rotations.Keys).ToList())
@@ -415,58 +415,58 @@ public static partial class UnityAvatarBuilder
             switch (kind)
             {
                 case Target.Active:
-                {
-                    bool rest = slot.ActiveSelf.Value;
-                    Switch(slot.ActiveSelf, offValue is { } f ? f > 0.5f : rest, onValue is { } n ? n > 0.5f : rest, sw, host);
-                    return;
-                }
+                    {
+                        bool rest = slot.ActiveSelf.Value;
+                        Switch(slot.ActiveSelf, offValue is { } f ? f > 0.5f : rest, onValue is { } n ? n > 0.5f : rest, sw, host);
+                        return;
+                    }
                 case Target.Enabled:
-                {
-                    bool any = false;
-                    foreach (var component in EnabledTargets(slot, binding).ToList())
                     {
-                        bool rest = component.Enabled.Value;
-                        Switch(component.Enabled, offValue is { } f ? f > 0.5f : rest, onValue is { } n ? n > 0.5f : rest, sw, host);
-                        any = true;
+                        bool any = false;
+                        foreach (var component in EnabledTargets(slot, binding).ToList())
+                        {
+                            bool rest = component.Enabled.Value;
+                            Switch(component.Enabled, offValue is { } f ? f > 0.5f : rest, onValue is { } n ? n > 0.5f : rest, sw, host);
+                            any = true;
+                        }
+                        if (!any)
+                        {
+                            Skip(binding.ClassId == 114 ? "switches of scripts that do not come across" : "switches of other components");
+                            Logger.Debug($"UnityPackage: pose switches class {binding.ClassId} script {binding.Script} on '{binding.Path}', nothing built there");
+                        }
+                        return;
                     }
-                    if (!any)
-                    {
-                        Skip(binding.ClassId == 114 ? "switches of scripts that do not come across" : "switches of other components");
-                        Logger.Debug($"UnityPackage: pose switches class {binding.ClassId} script {binding.Script} on '{binding.Path}', nothing built there");
-                    }
-                    return;
-                }
                 case Target.ConstraintWeight:
                 case Target.ConstraintSource:
-                {
-                    var weight = ConstraintField(slot, binding, kind);
-                    if (weight == null)
                     {
-                        Skip("constraint changes on constraints that do not come across");
+                        var weight = ConstraintField(slot, binding, kind);
+                        if (weight == null)
+                        {
+                            Skip("constraint changes on constraints that do not come across");
+                            return;
+                        }
+                        float rest = weight.Value;
+                        Switch(weight, offValue ?? rest, onValue ?? rest, sw, host);
                         return;
                     }
-                    float rest = weight.Value;
-                    Switch(weight, offValue ?? rest, onValue ?? rest, sw, host);
-                    return;
-                }
                 case Target.BlendShape:
-                {
-                    var renderer = slot.GetComponent<SkinnedMeshRenderer>();
-                    if (renderer == null)
                     {
-                        Skip("shapes on meshes not in the package");
+                        var renderer = slot.GetComponent<SkinnedMeshRenderer>();
+                        if (renderer == null)
+                        {
+                            Skip("shapes on meshes not in the package");
+                            return;
+                        }
+                        var shape = binding.Attribute["blendShape.".Length..];
+                        // rest pose already holds what the avatar shows with nothing switched, an off value matching it
+                        // needs no driver
+                        float restWeight = _restPose.Floats.TryGetValue(binding, out var r) ? r : 0f;
+                        if (onValue is { } onWeight && MathF.Abs(onWeight - restWeight) > 1e-3f)
+                            Shape(renderer, shape, onWeight, sw, invert: false, amount, priority, fade, host);
+                        if (offValue is { } offWeight && MathF.Abs(offWeight - restWeight) > 1e-3f)
+                            Shape(renderer, shape, offWeight, sw, invert: true, null, priority, fade, host);
                         return;
                     }
-                    var shape = binding.Attribute["blendShape.".Length..];
-                    // rest pose already holds what the avatar shows with nothing switched, an off value matching it
-                    // needs no driver
-                    float restWeight = _restPose.Floats.TryGetValue(binding, out var r) ? r : 0f;
-                    if (onValue is { } onWeight && MathF.Abs(onWeight - restWeight) > 1e-3f)
-                        Shape(renderer, shape, onWeight, sw, invert: false, amount, priority, fade, host);
-                    if (offValue is { } offWeight && MathF.Abs(offWeight - restWeight) > 1e-3f)
-                        Shape(renderer, shape, offWeight, sw, invert: true, null, priority, fade, host);
-                    return;
-                }
             }
         }
 
@@ -539,47 +539,47 @@ public static partial class UnityAvatarBuilder
                 switch (Classify(binding))
                 {
                     case Target.Active:
-                    {
-                        var track = ours.AddCurveTrack<bool>(curve.Path, "Active");
-                        for (int i = 0; i <= frames; i++)
-                            track.AddKey(Time(i), curve.Sample(Time(i)) > 0.5f);
-                        targets.Add(slot.ActiveSelf);
-                        break;
-                    }
-                    case Target.Enabled:
-                    {
-                        foreach (var component in EnabledTargets(slot, binding))
                         {
-                            var track = ours.AddCurveTrack<bool>(curve.Path, component.GetType().Name + ".Enabled");
+                            var track = ours.AddCurveTrack<bool>(curve.Path, "Active");
                             for (int i = 0; i <= frames; i++)
                                 track.AddKey(Time(i), curve.Sample(Time(i)) > 0.5f);
-                            targets.Add(component.Enabled);
-                        }
-                        break;
-                    }
-                    case Target.BlendShape:
-                    {
-                        if (slot.GetComponent<SkinnedMeshRenderer>() is not { } renderer)
+                            targets.Add(slot.ActiveSelf);
                             break;
-                        var shape = curve.Attribute["blendShape.".Length..];
-                        var track = ours.AddCurveTrack<float>(curve.Path, "BlendShape." + shape);
-                        for (int i = 0; i <= frames; i++)
-                            track.AddKey(Time(i), curve.Sample(Time(i)) / 100f);
-                        waiting.Add((ours.TrackCount - 1, renderer, shape));
-                        targets.Add(null!);
-                        break;
-                    }
+                        }
+                    case Target.Enabled:
+                        {
+                            foreach (var component in EnabledTargets(slot, binding))
+                            {
+                                var track = ours.AddCurveTrack<bool>(curve.Path, component.GetType().Name + ".Enabled");
+                                for (int i = 0; i <= frames; i++)
+                                    track.AddKey(Time(i), curve.Sample(Time(i)) > 0.5f);
+                                targets.Add(component.Enabled);
+                            }
+                            break;
+                        }
+                    case Target.BlendShape:
+                        {
+                            if (slot.GetComponent<SkinnedMeshRenderer>() is not { } renderer)
+                                break;
+                            var shape = curve.Attribute["blendShape.".Length..];
+                            var track = ours.AddCurveTrack<float>(curve.Path, "BlendShape." + shape);
+                            for (int i = 0; i <= frames; i++)
+                                track.AddKey(Time(i), curve.Sample(Time(i)) / 100f);
+                            waiting.Add((ours.TrackCount - 1, renderer, shape));
+                            targets.Add(null!);
+                            break;
+                        }
                     case Target.ConstraintWeight:
                     case Target.ConstraintSource:
-                    {
-                        if (ConstraintField(slot, binding, Classify(binding)) is not { } weight)
+                        {
+                            if (ConstraintField(slot, binding, Classify(binding)) is not { } weight)
+                                break;
+                            var track = ours.AddCurveTrack<float>(curve.Path, "Constraint." + curve.Attribute);
+                            for (int i = 0; i <= frames; i++)
+                                track.AddKey(Time(i), curve.Sample(Time(i)));
+                            targets.Add(weight);
                             break;
-                        var track = ours.AddCurveTrack<float>(curve.Path, "Constraint." + curve.Attribute);
-                        for (int i = 0; i <= frames; i++)
-                            track.AddKey(Time(i), curve.Sample(Time(i)));
-                        targets.Add(weight);
-                        break;
-                    }
+                        }
                     case Target.MaterialValue:
                         break;
                     default:

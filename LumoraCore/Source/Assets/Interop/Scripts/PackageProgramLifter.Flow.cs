@@ -286,137 +286,137 @@ public sealed partial class PackageProgramLifter
                     stack.RemoveAt(stack.Count - 1);
                     break;
                 case OpCopy:
-                {
-                    if (stack.Count < 2)
                     {
-                        Fail(block, $"a copy with too little on the stack at {pc:X}");
-                        return;
-                    }
-                    var dst = stack[^1];
-                    var src = stack[^2];
-                    stack.RemoveRange(stack.Count - 2, 2);
-                    if (dst.Kind != Item.Address)
-                    {
-                        Fail(block, $"a copy into something that is not a slot at {pc:X}");
-                        return;
-                    }
-                    if (src.Kind == Item.Marker)
-                        returns.Add(dst.Slot);
-                    else
-                    {
-                        returns.Remove(dst.Slot);
-                        block.Steps.Add(new Step { Kind = StepKind.Copy, Pc = pc, Dst = dst.Slot, Src = src.Slot });
-                    }
-                    break;
-                }
-                case OpExtern:
-                {
-                    if (_program.Slot(instruction.Arg)?.Value is not { Kind: PackageProgramValueKind.String, Text: { } signature })
-                    {
-                        Fail(block, $"an engine call with no name at {pc:X}");
-                        return;
-                    }
-                    // the call takes what was pushed for it, back to the start of the method or a pushed comeback
-                    int count = 0;
-                    while (count < stack.Count && stack[stack.Count - 1 - count].Kind == Item.Address)
-                        count++;
-                    var shape = Shape(signature);
-                    int want = shape.Expected;
-                    // a call that takes no object, an operator or one of a class of static members, takes only its arguments
-                    if (count == want + 1 && (KnownStack(signature) == want || IsStatic(shape)))
-                        count = want;
-                    if (count > want + 1)
-                    {
-                        // something pushed earlier waits under this call's arguments, for a call after it
-                        count = KnownStack(signature) is { } stated && stated <= count ? stated
-                            : TakesInstance(shape, stack[stack.Count - want - 1].Slot) ? want + 1 : want;
-                    }
-                    else if (count != want && count != want + 1)
-                    {
-                        Fail(block, $"{signature} at {pc:X} has {count} on the stack for it, it takes {want} or {want + 1}");
-                        return;
-                    }
-                    var args = new uint[count];
-                    for (int i = 0; i < count; i++)
-                        args[i] = stack[stack.Count - count + i].Slot;
-                    stack.RemoveRange(stack.Count - count, count);
-                    block.Steps.Add(new Step { Kind = StepKind.Extern, Pc = pc, Signature = signature, Args = args, Shape = shape.WithInstance(count == want + 1) });
-                    foreach (uint arg in args)
-                        returns.Remove(arg);
-                    break;
-                }
-                case OpJumpIfFalse:
-                {
-                    if (stack.Count == 0 || stack[^1].Kind != Item.Address)
-                    {
-                        Fail(block, $"a test with no slot at {pc:X}");
-                        return;
-                    }
-                    block.Test = stack[^1].Slot;
-                    stack.RemoveAt(stack.Count - 1);
-                    block.Exit = Exit.Branch;
-                    block.Then = pc + 8;
-                    block.Else = (int)instruction.Arg;
-                    if (OutOfRange(block.Else))
-                        block.Else = -1;
-                    if (block.Else >= 0)
-                        work.Push((block.Else, new List<Item>(stack)));
-                    work.Push((block.Then, stack));
-                    return;
-                }
-                case OpJump:
-                {
-                    if (stack.Count > 0 && stack[^1].Kind == Item.Comeback && stack[^1].Back == pc + 8)
-                    {
-                        stack.RemoveAt(stack.Count - 1);
-                        block.Steps.Add(new Step { Kind = StepKind.Call, Pc = pc, Callee = (int)instruction.Arg });
-                        function.Callees.Add((int)instruction.Arg);
+                        if (stack.Count < 2)
+                        {
+                            Fail(block, $"a copy with too little on the stack at {pc:X}");
+                            return;
+                        }
+                        var dst = stack[^1];
+                        var src = stack[^2];
+                        stack.RemoveRange(stack.Count - 2, 2);
+                        if (dst.Kind != Item.Address)
+                        {
+                            Fail(block, $"a copy into something that is not a slot at {pc:X}");
+                            return;
+                        }
+                        if (src.Kind == Item.Marker)
+                            returns.Add(dst.Slot);
+                        else
+                        {
+                            returns.Remove(dst.Slot);
+                            block.Steps.Add(new Step { Kind = StepKind.Copy, Pc = pc, Dst = dst.Slot, Src = src.Slot });
+                        }
                         break;
                     }
-                    if (OutOfRange((int)instruction.Arg))
+                case OpExtern:
                     {
-                        block.Exit = Exit.Return;
-                        return;
-                    }
-                    block.Exit = Exit.Goto;
-                    block.Then = (int)instruction.Arg;
-                    work.Push((block.Then, stack));
-                    return;
-                }
-                case OpJumpIndirect:
-                {
-                    if (returns.Contains(instruction.Arg))
-                    {
-                        block.Exit = Exit.Return;
-                        if (stack.Count != 0)
-                            Fail(block, $"{stack.Count} left on the stack at the return at {pc:X}");
-                        return;
-                    }
-                    if (SwitchTable(block, instruction.Arg) is { } table)
-                    {
-                        block.Exit = Exit.Switch;
-                        var byTarget = new Dictionary<int, List<int>>();
-                        for (int i = 0; i < table.Count; i++)
+                        if (_program.Slot(instruction.Arg)?.Value is not { Kind: PackageProgramValueKind.String, Text: { } signature })
                         {
-                            if (!byTarget.TryGetValue(table[i], out var cases))
-                            {
-                                byTarget[table[i]] = cases = new List<int>();
-                                block.Cases.Add((table[i], cases));
-                            }
-                            cases.Add(i);
+                            Fail(block, $"an engine call with no name at {pc:X}");
+                            return;
                         }
-                        foreach (var (target, _) in block.Cases)
-                            work.Push((target, new List<Item>(stack)));
-                        return;
+                        // the call takes what was pushed for it, back to the start of the method or a pushed comeback
+                        int count = 0;
+                        while (count < stack.Count && stack[stack.Count - 1 - count].Kind == Item.Address)
+                            count++;
+                        var shape = Shape(signature);
+                        int want = shape.Expected;
+                        // a call that takes no object, an operator or one of a class of static members, takes only its arguments
+                        if (count == want + 1 && (KnownStack(signature) == want || IsStatic(shape)))
+                            count = want;
+                        if (count > want + 1)
+                        {
+                            // something pushed earlier waits under this call's arguments, for a call after it
+                            count = KnownStack(signature) is { } stated && stated <= count ? stated
+                                : TakesInstance(shape, stack[stack.Count - want - 1].Slot) ? want + 1 : want;
+                        }
+                        else if (count != want && count != want + 1)
+                        {
+                            Fail(block, $"{signature} at {pc:X} has {count} on the stack for it, it takes {want} or {want + 1}");
+                            return;
+                        }
+                        var args = new uint[count];
+                        for (int i = 0; i < count; i++)
+                            args[i] = stack[stack.Count - count + i].Slot;
+                        stack.RemoveRange(stack.Count - count, count);
+                        block.Steps.Add(new Step { Kind = StepKind.Extern, Pc = pc, Signature = signature, Args = args, Shape = shape.WithInstance(count == want + 1) });
+                        foreach (uint arg in args)
+                            returns.Remove(arg);
+                        break;
                     }
-                    if (_program.Slot(instruction.Arg)?.Value is { Kind: PackageProgramValueKind.Integer } fixedTarget && OutOfRange((int)fixedTarget.Integer))
+                case OpJumpIfFalse:
                     {
-                        block.Exit = Exit.Return;
+                        if (stack.Count == 0 || stack[^1].Kind != Item.Address)
+                        {
+                            Fail(block, $"a test with no slot at {pc:X}");
+                            return;
+                        }
+                        block.Test = stack[^1].Slot;
+                        stack.RemoveAt(stack.Count - 1);
+                        block.Exit = Exit.Branch;
+                        block.Then = pc + 8;
+                        block.Else = (int)instruction.Arg;
+                        if (OutOfRange(block.Else))
+                            block.Else = -1;
+                        if (block.Else >= 0)
+                            work.Push((block.Else, new List<Item>(stack)));
+                        work.Push((block.Then, stack));
                         return;
                     }
-                    Fail(block, $"a jump through a slot that holds no known address at {pc:X}");
-                    return;
-                }
+                case OpJump:
+                    {
+                        if (stack.Count > 0 && stack[^1].Kind == Item.Comeback && stack[^1].Back == pc + 8)
+                        {
+                            stack.RemoveAt(stack.Count - 1);
+                            block.Steps.Add(new Step { Kind = StepKind.Call, Pc = pc, Callee = (int)instruction.Arg });
+                            function.Callees.Add((int)instruction.Arg);
+                            break;
+                        }
+                        if (OutOfRange((int)instruction.Arg))
+                        {
+                            block.Exit = Exit.Return;
+                            return;
+                        }
+                        block.Exit = Exit.Goto;
+                        block.Then = (int)instruction.Arg;
+                        work.Push((block.Then, stack));
+                        return;
+                    }
+                case OpJumpIndirect:
+                    {
+                        if (returns.Contains(instruction.Arg))
+                        {
+                            block.Exit = Exit.Return;
+                            if (stack.Count != 0)
+                                Fail(block, $"{stack.Count} left on the stack at the return at {pc:X}");
+                            return;
+                        }
+                        if (SwitchTable(block, instruction.Arg) is { } table)
+                        {
+                            block.Exit = Exit.Switch;
+                            var byTarget = new Dictionary<int, List<int>>();
+                            for (int i = 0; i < table.Count; i++)
+                            {
+                                if (!byTarget.TryGetValue(table[i], out var cases))
+                                {
+                                    byTarget[table[i]] = cases = new List<int>();
+                                    block.Cases.Add((table[i], cases));
+                                }
+                                cases.Add(i);
+                            }
+                            foreach (var (target, _) in block.Cases)
+                                work.Push((target, new List<Item>(stack)));
+                            return;
+                        }
+                        if (_program.Slot(instruction.Arg)?.Value is { Kind: PackageProgramValueKind.Integer } fixedTarget && OutOfRange((int)fixedTarget.Integer))
+                        {
+                            block.Exit = Exit.Return;
+                            return;
+                        }
+                        Fail(block, $"a jump through a slot that holds no known address at {pc:X}");
+                        return;
+                    }
             }
             pc += instruction.Size;
         }

@@ -122,13 +122,13 @@ internal static class UnityWorldUi
                 };
                 break;
             case 2:
-            {
-                // a physical size is a unit per inch at the screen's dots per inch, the fallback one as we have no say
-                float perInch = (scaler!["m_PhysicalUnit"]?.Int() ?? 3) switch { 0 => 2.54f, 1 => 25.4f, 2 => 1f, 4 => 6f, _ => 72f };
-                screen.Fit.Value = Lumora.Core.Components.UI.ScreenCanvasFit.Pixels;
-                screen.PixelScale.Value = (scaler["m_FallbackScreenDPI"]?.Float(96f) ?? 96f) / perInch;
-                break;
-            }
+                {
+                    // a physical size is a unit per inch at the screen's dots per inch, the fallback one as we have no say
+                    float perInch = (scaler!["m_PhysicalUnit"]?.Int() ?? 3) switch { 0 => 2.54f, 1 => 25.4f, 2 => 1f, 4 => 6f, _ => 72f };
+                    screen.Fit.Value = Lumora.Core.Components.UI.ScreenCanvasFit.Pixels;
+                    screen.PixelScale.Value = (scaler["m_FallbackScreenDPI"]?.Float(96f) ?? 96f) / perInch;
+                    break;
+                }
             default:
                 screen.Fit.Value = Lumora.Core.Components.UI.ScreenCanvasFit.Pixels;
                 screen.PixelScale.Value = MathF.Max(0.01f, scaler?["m_ScaleFactor"]?.Float(1f) ?? 1f);

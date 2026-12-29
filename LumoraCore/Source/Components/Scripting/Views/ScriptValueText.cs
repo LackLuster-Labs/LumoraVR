@@ -170,38 +170,38 @@ public static class ScriptValueText
             case ScriptTypeKind.Long:
             case ScriptTypeKind.Float:
             case ScriptTypeKind.Double:
-            {
-                var result = Helio.UI.FieldMath.Evaluate(text, current);
-                if (!result.Ok)
                 {
-                    error = NumberHint;
-                    return false;
+                    var result = Helio.UI.FieldMath.Evaluate(text, current);
+                    if (!result.Ok)
+                    {
+                        error = NumberHint;
+                        return false;
+                    }
+                    double number = result.Value;
+                    if (type.Kind == ScriptTypeKind.Int)
+                        number = System.Math.Clamp(System.Math.Round(number, MidpointRounding.AwayFromZero), int.MinValue, int.MaxValue);
+                    else if (type.Kind == ScriptTypeKind.Long)
+                        number = System.Math.Clamp(System.Math.Round(number, MidpointRounding.AwayFromZero), long.MinValue, long.MaxValue);
+                    value = GraphValue.Of(number);
+                    return true;
                 }
-                double number = result.Value;
-                if (type.Kind == ScriptTypeKind.Int)
-                    number = System.Math.Clamp(System.Math.Round(number, MidpointRounding.AwayFromZero), int.MinValue, int.MaxValue);
-                else if (type.Kind == ScriptTypeKind.Long)
-                    number = System.Math.Clamp(System.Math.Round(number, MidpointRounding.AwayFromZero), long.MinValue, long.MaxValue);
-                value = GraphValue.Of(number);
-                return true;
-            }
 
             case ScriptTypeKind.Vector:
-            {
-                if (!ScriptTextForm.TryParse(type, text, out var boxed))
                 {
-                    error = VectorHint(type);
-                    return false;
+                    if (!ScriptTextForm.TryParse(type, text, out var boxed))
+                    {
+                        error = VectorHint(type);
+                        return false;
+                    }
+                    var numbers = ScriptTextForm.Numbers(type, boxed);
+                    if (Array.Exists(numbers, n => !double.IsFinite(n)))
+                    {
+                        error = VectorHint(type);
+                        return false;
+                    }
+                    value = GraphValue.Of(numbers);
+                    return true;
                 }
-                var numbers = ScriptTextForm.Numbers(type, boxed);
-                if (Array.Exists(numbers, n => !double.IsFinite(n)))
-                {
-                    error = VectorHint(type);
-                    return false;
-                }
-                value = GraphValue.Of(numbers);
-                return true;
-            }
 
             case ScriptTypeKind.Coded:
                 if (!type.Codec!.TryParse(text, out var decoded) || decoded == null)

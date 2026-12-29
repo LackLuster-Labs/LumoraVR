@@ -147,36 +147,36 @@ internal sealed class FlacFrameDecoder
                     samples[i] = Signed(ref bits, width);
                 break;
             case >= 8 and <= 12:
-            {
-                int order = type - 8;
-                if (order >= n)
-                    return false;
-                for (int i = 0; i < order; i++)
-                    samples[i] = Signed(ref bits, width);
-                if (!Residual(ref bits, order, samples))
-                    return false;
-                RestoreFixed(samples, order);
-                break;
-            }
+                {
+                    int order = type - 8;
+                    if (order >= n)
+                        return false;
+                    for (int i = 0; i < order; i++)
+                        samples[i] = Signed(ref bits, width);
+                    if (!Residual(ref bits, order, samples))
+                        return false;
+                    RestoreFixed(samples, order);
+                    break;
+                }
             case >= 32:
-            {
-                int order = type - 31;
-                if (order >= n)
-                    return false;
-                for (int i = 0; i < order; i++)
-                    samples[i] = Signed(ref bits, width);
-                int precision = (int)bits.Read(4) + 1;
-                int shift = bits.ReadSigned(5);
-                if (precision == 16 || shift < 0)
-                    return false;
-                var coefficients = _coefficients.AsSpan(0, order);
-                for (int i = 0; i < order; i++)
-                    coefficients[i] = bits.ReadSigned(precision);
-                if (!Residual(ref bits, order, samples))
-                    return false;
-                RestoreLpc(samples, coefficients, shift);
-                break;
-            }
+                {
+                    int order = type - 31;
+                    if (order >= n)
+                        return false;
+                    for (int i = 0; i < order; i++)
+                        samples[i] = Signed(ref bits, width);
+                    int precision = (int)bits.Read(4) + 1;
+                    int shift = bits.ReadSigned(5);
+                    if (precision == 16 || shift < 0)
+                        return false;
+                    var coefficients = _coefficients.AsSpan(0, order);
+                    for (int i = 0; i < order; i++)
+                        coefficients[i] = bits.ReadSigned(precision);
+                    if (!Residual(ref bits, order, samples))
+                        return false;
+                    RestoreLpc(samples, coefficients, shift);
+                    break;
+                }
             default:
                 return false;
         }

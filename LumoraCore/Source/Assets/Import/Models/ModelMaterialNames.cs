@@ -178,7 +178,11 @@ public static class ModelMaterialNames
                 case 'C': at += 1; break;
                 case 'I': case 'F': at += 4; break;
                 case 'D': case 'L': at += 8; break;
-                case 'f': case 'd': case 'l': case 'i': case 'b':
+                case 'f':
+                case 'd':
+                case 'l':
+                case 'i':
+                case 'b':
                     at += 8;
                     at += 4 + (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at));
                     break;

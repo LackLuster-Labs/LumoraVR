@@ -253,7 +253,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     private const float GroundProbeUp = 0.5f;      // foot ground ray starts this far above the plane
     private const float GroundProbeDown = 1.0f;    // ...and reaches this far below it
     private const float TeleportDistance = 1.5f;   // gait follows a head/hand centre of mass because playspace walking does not move the root
-// exclude hips because their movement already depends on the feet - xlinka
+                                                   // exclude hips because their movement already depends on the feet - xlinka
     private const float GaitAnchorFollow = 8f;         // 1/s, smoothing of the centre-of-mass offset
     private const float GaitAnchorHeadWeight = 2f;     // head stands in for pelvis + head
     private const float GaitAnchorHandWeight = 0.2f;   // per tracked hand

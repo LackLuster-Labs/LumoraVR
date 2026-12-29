@@ -100,13 +100,13 @@ internal static partial class PackageNodeTable
                 case "long":
                     return One(s, "ToLong", "int", lane);
                 case "uint" or "ulong":
-                {
-                    var wide = One(s, "ToLong", "int", lane);
-                    string low = s.Add("And", "long,long");
-                    s.Wire(wide.Node, wide.Port, low, "a");
-                    s.Set(low, "b", 4294967295d);
-                    return One(s, To(elem), "long", From(s, low, "result"));
-                }
+                    {
+                        var wide = One(s, "ToLong", "int", lane);
+                        string low = s.Add("And", "long,long");
+                        s.Wire(wide.Node, wide.Port, low, "a");
+                        s.Set(low, "b", 4294967295d);
+                        return One(s, To(elem), "long", From(s, low, "result"));
+                    }
                 default:
                     return One(s, To(elem), "int", lane);
             }

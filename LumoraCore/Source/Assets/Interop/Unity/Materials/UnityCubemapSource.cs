@@ -266,38 +266,38 @@ internal static class UnityCubemapSource
             switch (_layout)
             {
                 case Layout.Faces:
-                {
-                    var face = CubemapProjector.DirectionToFace(d, out float s, out float t);
-                    var cell = _cells[(int)face];
-                    if (cell.Turned)
                     {
-                        s = 1f - s;
-                        t = 1f - t;
+                        var face = CubemapProjector.DirectionToFace(d, out float s, out float t);
+                        var cell = _cells[(int)face];
+                        if (cell.Turned)
+                        {
+                            s = 1f - s;
+                            t = 1f - t;
+                        }
+                        float fx = (cell.X + System.Math.Clamp(s, 0f, 1f)) * _face;
+                        float fy = (cell.Y + System.Math.Clamp(t, 0f, 1f)) * _face;
+                        Read(System.Math.Clamp(fx, cell.X * _face + 0.5f, (cell.X + 1) * _face - 0.5f),
+                            System.Math.Clamp(fy, cell.Y * _face + 0.5f, (cell.Y + 1) * _face - 0.5f), rgba);
+                        return;
                     }
-                    float fx = (cell.X + System.Math.Clamp(s, 0f, 1f)) * _face;
-                    float fy = (cell.Y + System.Math.Clamp(t, 0f, 1f)) * _face;
-                    Read(System.Math.Clamp(fx, cell.X * _face + 0.5f, (cell.X + 1) * _face - 0.5f),
-                        System.Math.Clamp(fy, cell.Y * _face + 0.5f, (cell.Y + 1) * _face - 0.5f), rgba);
-                    return;
-                }
                 case Layout.Panorama:
-                {
-                    float u = 0.5f - MathF.Atan2(d.z, d.x) / (2f * MathF.PI);
-                    u -= MathF.Floor(u);
-                    float top = MathF.Acos(System.Math.Clamp(d.y, -1f, 1f)) / MathF.PI;
-                    Read(u * _w, top * _h, rgba);
-                    return;
-                }
+                    {
+                        float u = 0.5f - MathF.Atan2(d.z, d.x) / (2f * MathF.PI);
+                        u -= MathF.Floor(u);
+                        float top = MathF.Acos(System.Math.Clamp(d.y, -1f, 1f)) / MathF.PI;
+                        Read(u * _w, top * _h, rgba);
+                        return;
+                    }
                 default:
-                {
-                    float m = 2f * MathF.Sqrt(d.x * d.x + d.y * d.y + (d.z + 1f) * (d.z + 1f));
-                    if (m < 1e-6f)
-                        m = 1e-6f;
-                    float s = d.x / m + 0.5f;
-                    float up = d.y / m + 0.5f;
-                    Read(s * _w, (1f - up) * _h, rgba);
-                    return;
-                }
+                    {
+                        float m = 2f * MathF.Sqrt(d.x * d.x + d.y * d.y + (d.z + 1f) * (d.z + 1f));
+                        if (m < 1e-6f)
+                            m = 1e-6f;
+                        float s = d.x / m + 0.5f;
+                        float up = d.y / m + 0.5f;
+                        Read(s * _w, (1f - up) * _h, rgba);
+                        return;
+                    }
             }
         }
 

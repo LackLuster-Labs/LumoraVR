@@ -347,21 +347,41 @@ public static class UnityCandidateFinder
         }
         if (UnityAvatarBuilder.RigPartKind(d, null) is { } rigKind)
         {
-            candidate.RigParts.Add(new UnityComponentRef { Type = UnityComponentRef.Kind.Rig, FileId = d.FileId, Node = node, Doc = d, Feature = rigKind,
-                Enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0 });
+            candidate.RigParts.Add(new UnityComponentRef
+            {
+                Type = UnityComponentRef.Kind.Rig,
+                FileId = d.FileId,
+                Node = node,
+                Doc = d,
+                Feature = rigKind,
+                Enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0
+            });
             return;
         }
         if (d["stationEnterPlayerLocation"] != null && d["PlayerMobility"] != null)
         {
-            candidate.Stations.Add(new UnityComponentRef { Type = UnityComponentRef.Kind.Station, FileId = d.FileId, Node = node, Doc = d,
-                Enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0 });
+            candidate.Stations.Add(new UnityComponentRef
+            {
+                Type = UnityComponentRef.Kind.Station,
+                FileId = d.FileId,
+                Node = node,
+                Doc = d,
+                Enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0
+            });
             return;
         }
         if (d["receiverType"] != null && d["collisionTags"] != null && d["parameter"] != null)
         {
             if (!string.IsNullOrEmpty(d["parameter"]?.Text))
-                candidate.Contacts.Add(new UnityComponentRef { Type = UnityComponentRef.Kind.Contact, FileId = d.FileId, Node = node, Doc = d,
-                    Feature = d["parameter"]!.Text!, Enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0 });
+                candidate.Contacts.Add(new UnityComponentRef
+                {
+                    Type = UnityComponentRef.Kind.Contact,
+                    FileId = d.FileId,
+                    Node = node,
+                    Doc = d,
+                    Feature = d["parameter"]!.Text!,
+                    Enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0
+                });
             return;
         }
         UnityComponentRef.Kind kind;
@@ -384,8 +404,12 @@ public static class UnityCandidateFinder
 
     private static readonly Dictionary<int, string> ConstraintClasses = new()
     {
-        [1773428102] = "Parent", [1818360608] = "Position", [1818360609] = "Rotation",
-        [1818360610] = "Scale", [895512359] = "Aim", [1183024399] = "LookAt",
+        [1773428102] = "Parent",
+        [1818360608] = "Position",
+        [1818360609] = "Rotation",
+        [1818360610] = "Scale",
+        [895512359] = "Aim",
+        [1183024399] = "LookAt",
     };
 
     // avatar constraint scripts share one field set, each kind adds its own
@@ -537,7 +561,10 @@ public static class UnityCandidateFinder
             return;
         var made = new UnityMeshRef
         {
-            Node = node, MeshGuid = mesh.Guid, MeshFileId = mesh.FileId, Enabled = (renderer["m_Enabled"]?.Int(1) ?? 1) != 0,
+            Node = node,
+            MeshGuid = mesh.Guid,
+            MeshFileId = mesh.FileId,
+            Enabled = (renderer["m_Enabled"]?.Int(1) ?? 1) != 0,
             Bones = new List<UnityNodeRef?>(),
         };
         if (renderer["m_Materials"] is UnitySeq materials)
@@ -906,8 +933,13 @@ public static class UnityCandidateFinder
                 var part = new UnityModelPart { Model = file };
                 part.Root = new UnitySceneObject
                 {
-                    Name = pose.Name, Active = pose.Active, Position = pose.Position, Rotation = pose.Rotation, Scale = pose.Scale,
-                    Part = part, IsPartRoot = true,
+                    Name = pose.Name,
+                    Active = pose.Active,
+                    Position = pose.Position,
+                    Rotation = pose.Rotation,
+                    Scale = pose.Scale,
+                    Part = part,
+                    IsPartRoot = true,
                 };
                 _partRoots[partRoot] = part;
                 parts.Add((partRoot, part));
@@ -1007,8 +1039,13 @@ public static class UnityCandidateFinder
             {
                 part.Root.Node = new UnityNodeRef
                 {
-                    ModelId = UnityModelPart.RootTransform, Part = part, Name = part.Root.Name, Active = part.Root.Active,
-                    Position = part.Root.Position, Rotation = part.Root.Rotation, Scale = part.Root.Scale,
+                    ModelId = UnityModelPart.RootTransform,
+                    Part = part,
+                    Name = part.Root.Name,
+                    Active = part.Root.Active,
+                    Position = part.Root.Position,
+                    Rotation = part.Root.Rotation,
+                    Scale = part.Root.Scale,
                 };
                 _nodes[partRoot] = part.Root.Node;
                 part.Root.Node.Parent = HierarchyNode(Father(partRoot), rootTransformId);
@@ -1045,10 +1082,16 @@ public static class UnityCandidateFinder
             var pose = LocalPose(doc);
             var fields = new Dictionary<string, float>(StringComparer.Ordinal)
             {
-                ["m_LocalPosition.x"] = pose.Position.x, ["m_LocalPosition.y"] = pose.Position.y, ["m_LocalPosition.z"] = pose.Position.z,
-                ["m_LocalRotation.x"] = pose.Rotation.x, ["m_LocalRotation.y"] = pose.Rotation.y,
-                ["m_LocalRotation.z"] = pose.Rotation.z, ["m_LocalRotation.w"] = pose.Rotation.w,
-                ["m_LocalScale.x"] = pose.Scale.x, ["m_LocalScale.y"] = pose.Scale.y, ["m_LocalScale.z"] = pose.Scale.z,
+                ["m_LocalPosition.x"] = pose.Position.x,
+                ["m_LocalPosition.y"] = pose.Position.y,
+                ["m_LocalPosition.z"] = pose.Position.z,
+                ["m_LocalRotation.x"] = pose.Rotation.x,
+                ["m_LocalRotation.y"] = pose.Rotation.y,
+                ["m_LocalRotation.z"] = pose.Rotation.z,
+                ["m_LocalRotation.w"] = pose.Rotation.w,
+                ["m_LocalScale.x"] = pose.Scale.x,
+                ["m_LocalScale.y"] = pose.Scale.y,
+                ["m_LocalScale.z"] = pose.Scale.z,
             };
             if (InPart(transform) is not { } inside)
                 candidate.TransformOverrides[UnityModelMeta.ObjectId("Transform", PathOf(transform, rootTransform), withRootLevel: true)] = fields;

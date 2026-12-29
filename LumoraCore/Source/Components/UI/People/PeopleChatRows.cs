@@ -378,8 +378,18 @@ internal sealed class PeopleItemMessageTemplate : ListingRowTemplate
         var more = PeopleMessageMore.Build(row, _moreIcon, hold);
         var listingRow = new ItemRow
         {
-            Card = SettingsUI.Rect(card), Panel = panel, Thumb = thumb, Name = name, KindText = kind, Meta = meta,
-            MetaRect = SettingsUI.Rect(meta.Slot), Spawn = spawn, Keep = keep, Pictures = _pictures, More = more, Icons = _icons,
+            Card = SettingsUI.Rect(card),
+            Panel = panel,
+            Thumb = thumb,
+            Name = name,
+            KindText = kind,
+            Meta = meta,
+            MetaRect = SettingsUI.Rect(meta.Slot),
+            Spawn = spawn,
+            Keep = keep,
+            Pictures = _pictures,
+            More = more,
+            Icons = _icons,
         };
         _relay.Register(spawn.Button, listingRow, 0);
         _relay.Register(keep.Button, listingRow, 1);

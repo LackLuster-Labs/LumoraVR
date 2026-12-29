@@ -181,7 +181,8 @@ public sealed class QuickSocialPage : QuickPage
             bool none = social.Friends.Count == 0;
             _list.Add(new SocialNoteItem("nobody", (none ? SocialText.NoFriends : QuickLocale.NobodyOnline).Resolve())
             {
-                Button = (none ? SocialText.Find : SocialText.All).Resolve(), Press = () => Menu?.OpenSocial(QuickMenu.SocialSection.Friends),
+                Button = (none ? SocialText.Find : SocialText.All).Resolve(),
+                Press = () => Menu?.OpenSocial(QuickMenu.SocialSection.Friends),
             });
         }
         foreach (var friend in online)

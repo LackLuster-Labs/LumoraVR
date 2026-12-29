@@ -141,16 +141,16 @@ public sealed class HapticZone : Component
             case SphereCollider sphere:
                 return p.LengthSquared <= sphere.Radius.Value * sphere.Radius.Value;
             case BoxCollider box:
-            {
-                float3 half = box.Size.Value * 0.5f;
-                return MathF.Abs(p.x) <= half.x && MathF.Abs(p.y) <= half.y && MathF.Abs(p.z) <= half.z;
-            }
+                {
+                    float3 half = box.Size.Value * 0.5f;
+                    return MathF.Abs(p.x) <= half.x && MathF.Abs(p.y) <= half.y && MathF.Abs(p.z) <= half.z;
+                }
             case CapsuleCollider capsule:
-            {
-                float r = capsule.Radius.Value;
-                float along = MathF.Max(0f, MathF.Abs(p.y) - MathF.Max(0f, capsule.Height.Value * 0.5f - r));
-                return p.x * p.x + along * along + p.z * p.z <= r * r;
-            }
+                {
+                    float r = capsule.Radius.Value;
+                    float along = MathF.Max(0f, MathF.Abs(p.y) - MathF.Max(0f, capsule.Height.Value * 0.5f - r));
+                    return p.x * p.x + along * along + p.z * p.z <= r * r;
+                }
             case CylinderCollider cylinder:
                 return MathF.Abs(p.y) <= cylinder.Height.Value * 0.5f
                     && p.x * p.x + p.z * p.z <= cylinder.Radius.Value * cylinder.Radius.Value;

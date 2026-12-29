@@ -112,11 +112,11 @@ public static partial class PackageTypeMap
             case "IWorldAudioDataSource" or "IAudioStream" or "IAudioSource" or "ITool" or "IComponent":
                 return typeof(Component);
             case "IField" or "IValue" when inner.Count == 1:
-            {
-                var held = Argument(inner[0], provider: false);
-                return held != null && (held.IsValueType || held == typeof(string) || held == typeof(Uri))
-                    ? typeof(IField<>).MakeGenericType(held) : null;
-            }
+                {
+                    var held = Argument(inner[0], provider: false);
+                    return held != null && (held.IsValueType || held == typeof(string) || held == typeof(Uri))
+                        ? typeof(IField<>).MakeGenericType(held) : null;
+                }
             case "IAssetProvider" when inner.Count == 1 && SimpleName(inner[0]) == "Sprite":
                 return typeof(Sprite);
         }

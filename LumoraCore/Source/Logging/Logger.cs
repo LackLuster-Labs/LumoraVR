@@ -24,7 +24,7 @@ namespace Lumora.Core.Logging
         private static readonly ConcurrentQueue<string> _logQueue = new();
         private static readonly AutoResetEvent _logEvent = new(false);
         private static readonly CancellationTokenSource _cancellationTokenSource = new();
-        public delegate void GameEngineLogProxy(LogLevel level,String messages);
+        public delegate void GameEngineLogProxy(LogLevel level, String messages);
         public static event GameEngineLogProxy? LogToGameEngine;
         static Logger()
         {

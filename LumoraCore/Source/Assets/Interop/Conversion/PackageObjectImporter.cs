@@ -2885,73 +2885,73 @@ public static partial class PackageObjectImporter
                 switch (kind)
                 {
                     case ".lmesh":
-                    {
-                        // re-encode to our mesh format so it goes through the normal asset pipeline, cache, peer
-                        // transfer, standard decode
-                        var mesh = PackageMeshReader.Read(bytes);
-                        var encoded = PhosMeshSerializer.Serialize(mesh);
-                        var url = new Uri(await localDb.SaveAssetAsync(encoded, ".lmesh", writeIndex: false).ConfigureAwait(false));
-                        var bounds = mesh.CalculateBoundingBox();
+                        {
+                            // re-encode to our mesh format so it goes through the normal asset pipeline, cache, peer
+                            // transfer, standard decode
+                            var mesh = PackageMeshReader.Read(bytes);
+                            var encoded = PhosMeshSerializer.Serialize(mesh);
+                            var url = new Uri(await localDb.SaveAssetAsync(encoded, ".lmesh", writeIndex: false).ConfigureAwait(false));
+                            var bounds = mesh.CalculateBoundingBox();
 
-                        float4x4[]? order = null;
-                        Dictionary<string, float4x4>? binds = null;
-                        if (mesh.BoneCount > 0)
-                        {
-                            // by index first, name as fallback, renderer Bones list parallels the mesh bone array and
-                            // slot names get decorated
-                            // slot "Bone (Col)" vs mesh "Bone", a miss uses its slot transform beside bind-derived
-                            // rests and the model tears to shit -xlinka
-                            order = new float4x4[mesh.BoneCount];
-                            binds = new Dictionary<string, float4x4>(StringComparer.Ordinal);
-                            for (int i = 0; i < mesh.BoneCount; i++)
+                            float4x4[]? order = null;
+                            Dictionary<string, float4x4>? binds = null;
+                            if (mesh.BoneCount > 0)
                             {
-                                order[i] = mesh.GetBoneBindPose(i);
-                                binds[mesh.GetBoneName(i)] = order[i];
+                                // by index first, name as fallback, renderer Bones list parallels the mesh bone array and
+                                // slot names get decorated
+                                // slot "Bone (Col)" vs mesh "Bone", a miss uses its slot transform beside bind-derived
+                                // rests and the model tears to shit -xlinka
+                                order = new float4x4[mesh.BoneCount];
+                                binds = new Dictionary<string, float4x4>(StringComparer.Ordinal);
+                                for (int i = 0; i < mesh.BoneCount; i++)
+                                {
+                                    order[i] = mesh.GetBoneBindPose(i);
+                                    binds[mesh.GetBoneName(i)] = order[i];
+                                }
                             }
-                        }
-                        string[]? shapes = null;
-                        if (mesh.BlendShapeCount > 0)
-                        {
-                            shapes = new string[mesh.BlendShapeCount];
-                            for (int i = 0; i < shapes.Length; i++)
-                                shapes[i] = mesh.BlendShapes[i].Name;
-                        }
-                        lock (map)
-                        {
-                            map[signature] = url;
-                            meshBounds[url.OriginalString] = bounds;
-                            if (shapes != null)
-                                shapeNames[url.OriginalString] = shapes;
-                            if (order != null)
+                            string[]? shapes = null;
+                            if (mesh.BlendShapeCount > 0)
                             {
-                                bindPoses[url.OriginalString] = binds!;
-                                bindOrder[url.OriginalString] = order;
+                                shapes = new string[mesh.BlendShapeCount];
+                                for (int i = 0; i < shapes.Length; i++)
+                                    shapes[i] = mesh.BlendShapes[i].Name;
                             }
-                            result.MeshesConverted++;
+                            lock (map)
+                            {
+                                map[signature] = url;
+                                meshBounds[url.OriginalString] = bounds;
+                                if (shapes != null)
+                                    shapeNames[url.OriginalString] = shapes;
+                                if (order != null)
+                                {
+                                    bindPoses[url.OriginalString] = binds!;
+                                    bindOrder[url.OriginalString] = order;
+                                }
+                                result.MeshesConverted++;
+                            }
+                            break;
                         }
-                        break;
-                    }
                     case null:
                         break;
                     default:
-                    {
-                        // textures and audio are the original files, stored untouched
-                        var url = new Uri(await localDb.SaveAssetAsync(bytes, kind, writeIndex: false).ConfigureAwait(false));
-                        bool picture = kind is ".png" or ".jpg" or ".webp" or ".gif" or ".bmp" or ".exr" or ".tga" or ".dds" or ".psd" or ".tif" or ".hdr";
-                        bool chained = picture && await PackageTextureChains.TryFileAsync(archive, signature, bytes, url.OriginalString, localDb)
-                            .ConfigureAwait(false);
-                        lock (map)
                         {
-                            map[signature] = url;
-                            if (picture)
-                                result.TexturesImported++;
-                            else if (kind is ".wav" or ".ogg" or ".mp3" or ".flac" or ".m4a" or ".aac" or ".opus" or ".aiff")
-                                result.AudioImported++;
-                            if (chained)
-                                result.TexturesPrecompressed++;
+                            // textures and audio are the original files, stored untouched
+                            var url = new Uri(await localDb.SaveAssetAsync(bytes, kind, writeIndex: false).ConfigureAwait(false));
+                            bool picture = kind is ".png" or ".jpg" or ".webp" or ".gif" or ".bmp" or ".exr" or ".tga" or ".dds" or ".psd" or ".tif" or ".hdr";
+                            bool chained = picture && await PackageTextureChains.TryFileAsync(archive, signature, bytes, url.OriginalString, localDb)
+                                .ConfigureAwait(false);
+                            lock (map)
+                            {
+                                map[signature] = url;
+                                if (picture)
+                                    result.TexturesImported++;
+                                else if (kind is ".wav" or ".ogg" or ".mp3" or ".flac" or ".m4a" or ".aac" or ".opus" or ".aiff")
+                                    result.AudioImported++;
+                                if (chained)
+                                    result.TexturesPrecompressed++;
+                            }
+                            break;
                         }
-                        break;
-                    }
                 }
             }
             catch (Exception ex)

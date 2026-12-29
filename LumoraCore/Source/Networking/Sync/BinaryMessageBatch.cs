@@ -49,10 +49,10 @@ public abstract class BinaryMessageBatch : SyncMessage
 
     // DATA RECORD MANAGEMENT
 
-	public BinaryWriter BeginNewDataRecord(RefID targetID)
-	{
-		if (_currentRecordIndex >= 0)
-			throw new InvalidOperationException("Previous data record not finished!");
+    public BinaryWriter BeginNewDataRecord(RefID targetID)
+    {
+        if (_currentRecordIndex >= 0)
+            throw new InvalidOperationException("Previous data record not finished!");
 
         var record = new DataRecord
         {
@@ -65,14 +65,14 @@ public abstract class BinaryMessageBatch : SyncMessage
         _currentRecordIndex = _dataRecords.Count - 1;
         _index?.TryAdd(targetID, _currentRecordIndex);
 
-		// track the start, the header goes in FinishDataRecord
+        // track the start, the header goes in FinishDataRecord
         return _writer;
     }
 
-	public void FinishDataRecord(RefID targetID)
-	{
-		if (_currentRecordIndex < 0)
-			throw new InvalidOperationException("No data record in progress!");
+    public void FinishDataRecord(RefID targetID)
+    {
+        if (_currentRecordIndex < 0)
+            throw new InvalidOperationException("No data record in progress!");
 
         var record = _dataRecords[_currentRecordIndex];
         if (record.TargetID != targetID)
@@ -84,38 +84,38 @@ public abstract class BinaryMessageBatch : SyncMessage
         _currentRecordIndex = -1;
     }
 
-	// for a failed encode, drops the record and rewinds the stream
-	public void CancelDataRecord()
-	{
-		if (_currentRecordIndex < 0)
-			return; // Nothing to cancel
+    // for a failed encode, drops the record and rewinds the stream
+    public void CancelDataRecord()
+    {
+        if (_currentRecordIndex < 0)
+            return; // Nothing to cancel
 
-		var record = _dataRecords[_currentRecordIndex];
-		_stream.Position = record.StartOffset;
-		_dataRecords.RemoveAt(_currentRecordIndex);
-		_currentRecordIndex = -1;
-		_index = null;
-	}
+        var record = _dataRecords[_currentRecordIndex];
+        _stream.Position = record.StartOffset;
+        _dataRecords.RemoveAt(_currentRecordIndex);
+        _currentRecordIndex = -1;
+        _index = null;
+    }
 
     public DataRecord GetDataRecord(int index)
     {
         return _dataRecords[index];
     }
 
-	public int FindDataRecordIndex(RefID targetID)
-	{
-		if (_dataRecords.Count >= IndexFrom)
-		{
-			var index = _index ??= BuildIndex();
-			return index.TryGetValue(targetID, out int at) ? at : -1;
-		}
-		for (int i = 0; i < _dataRecords.Count; i++)
-		{
-			if (_dataRecords[i].TargetID == targetID)
-				return i;
-		}
-		return -1;
-	}
+    public int FindDataRecordIndex(RefID targetID)
+    {
+        if (_dataRecords.Count >= IndexFrom)
+        {
+            var index = _index ??= BuildIndex();
+            return index.TryGetValue(targetID, out int at) ? at : -1;
+        }
+        for (int i = 0; i < _dataRecords.Count; i++)
+        {
+            if (_dataRecords[i].TargetID == targetID)
+                return i;
+        }
+        return -1;
+    }
 
     // record by target for a big batch, validating one looks up the parent record of every slot it makes and the
     // partner of every rule and without this that's a scan each. built on the decode thread for a received batch,
@@ -205,14 +205,14 @@ public abstract class BinaryMessageBatch : SyncMessage
             _index = null;
     }
 
-	public void GetConflictingDataRecords(List<RefID> output)
-	{
-		foreach (var record in _dataRecords)
-		{
-			if (record.Validity == MessageValidity.Conflict)
-				output.Add(record.TargetID);
-		}
-	}
+    public void GetConflictingDataRecords(List<RefID> output)
+    {
+        foreach (var record in _dataRecords)
+        {
+            if (record.Validity == MessageValidity.Conflict)
+                output.Add(record.TargetID);
+        }
+    }
 
     // ENCODING/DECODING
 
@@ -385,16 +385,16 @@ public abstract class BinaryMessageBatch : SyncMessage
 
 public struct DataRecord
 {
-	public RefID TargetID;
-	public int StartOffset;
-	public int EndOffset;
-	public MessageValidity Validity;
-	public bool IsProcessed;
-	// unresolved targets remain unvalidated and must be checked before decoding - xlinka
-	public bool Validated;
-	// never on the wire. the record is only an element's current value that changes every few cycles, a peer behind on
-	// its link may skip it for a newer one
-	public bool Coalescable;
+    public RefID TargetID;
+    public int StartOffset;
+    public int EndOffset;
+    public MessageValidity Validity;
+    public bool IsProcessed;
+    // unresolved targets remain unvalidated and must be checked before decoding - xlinka
+    public bool Validated;
+    // never on the wire. the record is only an element's current value that changes every few cycles, a peer behind on
+    // its link may skip it for a newer one
+    public bool Coalescable;
 }
 
 public enum MessageType : byte

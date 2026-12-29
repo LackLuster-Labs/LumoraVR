@@ -147,25 +147,25 @@ public static class FluidSubstanceParams
         double fill = 0, cohesion = 0;
         int reach = 3;
         for (int z = -reach; z <= reach; z++)
-        for (int y = -reach; y <= reach; y++)
-        for (int x = -reach; x <= reach; x++)
-        {
-            double r2 = (x * x + y * y + z * z) * d * d;
-            if (r2 < h2)
-            {
-                double t = h2 - r2;
-                fill += v * poly6 * t * t * t;
-            }
-            if (y < 0 || (x == 0 && y == 0 && z == 0))
-                continue;
-            // neighbours below a top-face particle at the origin seen from the particle, x_i - x_j points up
-            double r = Math.Sqrt(r2);
-            if (r >= h)
-                continue;
-            if (y == 0)
-                continue;
-            cohesion += CohesionKernel(r, h) * (y * d / r);
-        }
+            for (int y = -reach; y <= reach; y++)
+                for (int x = -reach; x <= reach; x++)
+                {
+                    double r2 = (x * x + y * y + z * z) * d * d;
+                    if (r2 < h2)
+                    {
+                        double t = h2 - r2;
+                        fill += v * poly6 * t * t * t;
+                    }
+                    if (y < 0 || (x == 0 && y == 0 && z == 0))
+                        continue;
+                    // neighbours below a top-face particle at the origin seen from the particle, x_i - x_j points up
+                    double r = Math.Sqrt(r2);
+                    if (r >= h)
+                        continue;
+                    if (y == 0)
+                        continue;
+                    cohesion += CohesionKernel(r, h) * (y * d / r);
+                }
         var result = (fill, cohesion);
         lock (Gate)
             Lattice[spacing] = result;

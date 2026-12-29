@@ -388,8 +388,8 @@ public class AvatarSocket : UserRootPart
             QueueAutoSmoothing();
 
         // global->local into UserRoot space handles any nesting depth (UserRoot > Body Nodes > Head > BodyNode)
-        position   = space.GlobalPointToLocal(Slot.GlobalPosition);
-        rotation   = space.GlobalRotation.Inverse * Slot.GlobalRotation;
+        position = space.GlobalPointToLocal(Slot.GlobalPosition);
+        rotation = space.GlobalRotation.Inverse * Slot.GlobalRotation;
         isTracking = IsTracking.Value;
 
         for (int i = 0; i < _filters.Count; i++)

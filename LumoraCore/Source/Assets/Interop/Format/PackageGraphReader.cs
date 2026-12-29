@@ -87,13 +87,13 @@ public static class PackageGraphReader
                 break;
 
             case Codec.LZ4:
-            {
-                using var raw = new MemoryStream();
-                stream.CopyTo(raw);
-                var decoded = PackageLz4.Decode(raw.GetBuffer().AsSpan(0, (int)raw.Length));
-                output.Write(decoded, 0, decoded.Length);
-                break;
-            }
+                {
+                    using var raw = new MemoryStream();
+                    stream.CopyTo(raw);
+                    var decoded = PackageLz4.Decode(raw.GetBuffer().AsSpan(0, (int)raw.Length));
+                    output.Write(decoded, 0, decoded.Length);
+                    break;
+                }
 
             default:
                 throw new NotSupportedException(
@@ -231,75 +231,75 @@ public static class PackageGraphReader
         switch (type)
         {
             case TypeDouble:
-            {
-                RequireBytes(offset, 8, limit);
-                double v = BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(offset, 8)));
-                offset += 8;
-                return new DataTreeValue(v);
-            }
+                {
+                    RequireBytes(offset, 8, limit);
+                    double v = BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(offset, 8)));
+                    offset += 8;
+                    return new DataTreeValue(v);
+                }
             case TypeString:
-            {
-                RequireBytes(offset, 4, limit);
-                int len = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(offset, 4));
-                offset += 4;
-                if (len < 1 || len > limit - offset)
-                    throw new InvalidDataException($"BSON string length {len} at {offset} runs past the buffer.");
-                if (b[offset + len - 1] != 0)
-                    throw new InvalidDataException($"BSON string at {offset} is missing its terminator.");
-                string s = Encoding.UTF8.GetString(b, offset, len - 1);
-                offset += len;
-                // RawString keeps the leading '@' url marker. the normal string ctor escapes the bloody thing and the
-                // url rewrite pass misses it
-                return DataTreeValue.RawString(s);
-            }
+                {
+                    RequireBytes(offset, 4, limit);
+                    int len = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(offset, 4));
+                    offset += 4;
+                    if (len < 1 || len > limit - offset)
+                        throw new InvalidDataException($"BSON string length {len} at {offset} runs past the buffer.");
+                    if (b[offset + len - 1] != 0)
+                        throw new InvalidDataException($"BSON string at {offset} is missing its terminator.");
+                    string s = Encoding.UTF8.GetString(b, offset, len - 1);
+                    offset += len;
+                    // RawString keeps the leading '@' url marker. the normal string ctor escapes the bloody thing and the
+                    // url rewrite pass misses it
+                    return DataTreeValue.RawString(s);
+                }
             case TypeDocument:
             case TypeArray:
                 return ReadDocument(b, ref offset, limit, decoder);
             case TypeBool:
-            {
-                RequireBytes(offset, 1, limit);
-                bool v = b[offset] != 0;
-                offset += 1;
-                return new DataTreeValue(v);
-            }
+                {
+                    RequireBytes(offset, 1, limit);
+                    bool v = b[offset] != 0;
+                    offset += 1;
+                    return new DataTreeValue(v);
+                }
             case TypeDateTime:
-            {
-                RequireBytes(offset, 8, limit);
-                long milliseconds = BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(offset, 8));
-                offset += 8;
-                try
                 {
-                    // BSON dates are signed ms since the unix epoch, not .NET ticks
-                    return new DataTreeValue(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).UtcDateTime);
+                    RequireBytes(offset, 8, limit);
+                    long milliseconds = BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(offset, 8));
+                    offset += 8;
+                    try
+                    {
+                        // BSON dates are signed ms since the unix epoch, not .NET ticks
+                        return new DataTreeValue(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).UtcDateTime);
+                    }
+                    catch (ArgumentOutOfRangeException ex)
+                    {
+                        throw new InvalidDataException($"BSON UTC date {milliseconds} at {offset - 8} is outside the supported DateTime range.", ex);
+                    }
                 }
-                catch (ArgumentOutOfRangeException ex)
-                {
-                    throw new InvalidDataException($"BSON UTC date {milliseconds} at {offset - 8} is outside the supported DateTime range.", ex);
-                }
-            }
             case TypeNull:
                 return new DataTreeValue((IConvertible?)null);
             case TypeInt32:
-            {
-                RequireBytes(offset, 4, limit);
-                int v = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(offset, 4));
-                offset += 4;
-                return new DataTreeValue(v);
-            }
+                {
+                    RequireBytes(offset, 4, limit);
+                    int v = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(offset, 4));
+                    offset += 4;
+                    return new DataTreeValue(v);
+                }
             case TypeInt64:
-            {
-                RequireBytes(offset, 8, limit);
-                long v = BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(offset, 8));
-                offset += 8;
-                return new DataTreeValue(v);
-            }
+                {
+                    RequireBytes(offset, 8, limit);
+                    long v = BinaryPrimitives.ReadInt64LittleEndian(b.AsSpan(offset, 8));
+                    offset += 8;
+                    return new DataTreeValue(v);
+                }
             case TypeUInt64:
-            {
-                RequireBytes(offset, 8, limit);
-                ulong v = BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(offset, 8));
-                offset += 8;
-                return new DataTreeValue(v);
-            }
+                {
+                    RequireBytes(offset, 8, limit);
+                    ulong v = BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(offset, 8));
+                    offset += 8;
+                    return new DataTreeValue(v);
+                }
             default:
                 throw new InvalidDataException(
                     $"Unsupported BSON element type 0x{type:X2} at offset {offset}.");

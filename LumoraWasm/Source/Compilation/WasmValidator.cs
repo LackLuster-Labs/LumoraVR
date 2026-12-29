@@ -653,31 +653,31 @@ internal sealed class WasmFunctionCompiler
             case 0x01:
                 return;
             case 0x02:
-            {
-                var (p, r) = ReadBlockType();
-                PopTypes(p);
-                PushFrame(BlockFrame, p, r);
-                return;
-            }
+                {
+                    var (p, r) = ReadBlockType();
+                    PopTypes(p);
+                    PushFrame(BlockFrame, p, r);
+                    return;
+                }
             case 0x03:
-            {
-                var (p, r) = ReadBlockType();
-                PopTypes(p);
-                PushFrame(LoopFrame, p, r);
-                Top.LoopHead = EmitFuel();
-                return;
-            }
+                {
+                    var (p, r) = ReadBlockType();
+                    PopTypes(p);
+                    PushFrame(LoopFrame, p, r);
+                    Top.LoopHead = EmitFuel();
+                    return;
+                }
             case 0x04:
-            {
-                var (p, r) = ReadBlockType();
-                int condition = Slot(_height - 1);
-                Pop(WasmValueType.I32);
-                PopTypes(p);
-                int fixup = Emit(WasmIrOp.BrIfZero, condition, -1);
-                PushFrame(IfFrame, p, r);
-                Top.ElseFixup = fixup;
-                return;
-            }
+                {
+                    var (p, r) = ReadBlockType();
+                    int condition = Slot(_height - 1);
+                    Pop(WasmValueType.I32);
+                    PopTypes(p);
+                    int fixup = Emit(WasmIrOp.BrIfZero, condition, -1);
+                    PushFrame(IfFrame, p, r);
+                    Top.ElseFixup = fixup;
+                    return;
+                }
             case 0x05:
                 StepElse();
                 return;
@@ -685,195 +685,195 @@ internal sealed class WasmFunctionCompiler
                 StepEnd();
                 return;
             case 0x0C:
-            {
-                ref var target = ref Label(_r.ReadU32());
-                var types = LabelTypes(in target);
-                int source = Slot(_height - types.Length);
-                PopTypes(types);
-                if (_emitting)
                 {
-                    EmitCopies(source, target.SlotBase, types.Length);
-                    EmitBranchTo(ref target);
-                }
-                SetUnreachable();
-                return;
-            }
-            case 0x0D:
-            {
-                ref var target = ref Label(_r.ReadU32());
-                int condition = Slot(_height - 1);
-                Pop(WasmValueType.I32);
-                var types = LabelTypes(in target);
-                int source = Slot(_height - types.Length);
-                PopTypes(types);
-                PushTypes(types);
-                if (_emitting)
-                {
-                    if (types.Length == 0 || source == target.SlotBase)
+                    ref var target = ref Label(_r.ReadU32());
+                    var types = LabelTypes(in target);
+                    int source = Slot(_height - types.Length);
+                    PopTypes(types);
+                    if (_emitting)
                     {
-                        EmitBranchIfTo(condition, ref target);
-                    }
-                    else
-                    {
-                        int skip = Emit(WasmIrOp.BrIfZero, condition, -1);
                         EmitCopies(source, target.SlotBase, types.Length);
                         EmitBranchTo(ref target);
-                        Patch(skip, _code.Count);
                     }
+                    SetUnreachable();
+                    return;
                 }
-                return;
-            }
+            case 0x0D:
+                {
+                    ref var target = ref Label(_r.ReadU32());
+                    int condition = Slot(_height - 1);
+                    Pop(WasmValueType.I32);
+                    var types = LabelTypes(in target);
+                    int source = Slot(_height - types.Length);
+                    PopTypes(types);
+                    PushTypes(types);
+                    if (_emitting)
+                    {
+                        if (types.Length == 0 || source == target.SlotBase)
+                        {
+                            EmitBranchIfTo(condition, ref target);
+                        }
+                        else
+                        {
+                            int skip = Emit(WasmIrOp.BrIfZero, condition, -1);
+                            EmitCopies(source, target.SlotBase, types.Length);
+                            EmitBranchTo(ref target);
+                            Patch(skip, _code.Count);
+                        }
+                    }
+                    return;
+                }
             case 0x0E:
                 StepBranchTable();
                 return;
             case 0x0F:
-            {
-                var results = _type.Results;
-                int source = Slot(_height - results.Length);
-                PopTypes(results);
-                if (_emitting)
                 {
-                    EmitCopies(source, 0, results.Length);
-                    Emit(WasmIrOp.Return);
+                    var results = _type.Results;
+                    int source = Slot(_height - results.Length);
+                    PopTypes(results);
+                    if (_emitting)
+                    {
+                        EmitCopies(source, 0, results.Length);
+                        Emit(WasmIrOp.Return);
+                    }
+                    SetUnreachable();
+                    return;
                 }
-                SetUnreachable();
-                return;
-            }
             case 0x10:
-            {
-                uint function = _r.ReadU32();
-                if (function >= (uint)_module.FunctionTypeIndices.Length)
-                    throw WasmValidator.Invalid("unknown function");
-                var type = _module.FunctionType(function);
-                Flush(_height - type.Parameters.Length);
-                int argumentBase = Slot(_height - type.Parameters.Length);
-                PopTypes(type.Parameters);
-                PushTypes(type.Results);
-                if (function < (uint)_module.ImportedFunctionCount)
-                    Emit(WasmIrOp.CallImport, (int)function, argumentBase);
-                else
-                    Emit(WasmIrOp.Call, (int)(function - (uint)_module.ImportedFunctionCount), argumentBase);
-                return;
-            }
+                {
+                    uint function = _r.ReadU32();
+                    if (function >= (uint)_module.FunctionTypeIndices.Length)
+                        throw WasmValidator.Invalid("unknown function");
+                    var type = _module.FunctionType(function);
+                    Flush(_height - type.Parameters.Length);
+                    int argumentBase = Slot(_height - type.Parameters.Length);
+                    PopTypes(type.Parameters);
+                    PushTypes(type.Results);
+                    if (function < (uint)_module.ImportedFunctionCount)
+                        Emit(WasmIrOp.CallImport, (int)function, argumentBase);
+                    else
+                        Emit(WasmIrOp.Call, (int)(function - (uint)_module.ImportedFunctionCount), argumentBase);
+                    return;
+                }
             case 0x11:
-            {
-                uint typeIndex = _r.ReadU32();
-                uint table = _r.ReadU32();
-                if (table >= (uint)_module.TableTypes.Length)
-                    throw WasmValidator.Invalid("unknown table");
-                if (_module.TableTypes[table].ElementType != WasmValueType.FuncRef)
-                    throw WasmValidator.Invalid("type mismatch");
-                if (typeIndex >= (uint)_module.Types.Length)
-                    throw WasmValidator.Invalid("unknown type");
-                var type = _module.Types[typeIndex];
-                Flush(_height - type.Parameters.Length - 1);
-                int indexSlot = Slot(_height - 1);
-                Pop(WasmValueType.I32);
-                int argumentBase = Slot(_height - type.Parameters.Length);
-                PopTypes(type.Parameters);
-                PushTypes(type.Results);
-                Emit(WasmIrOp.CallIndirect, (int)table, argumentBase, indexSlot, typeIndex);
-                return;
-            }
+                {
+                    uint typeIndex = _r.ReadU32();
+                    uint table = _r.ReadU32();
+                    if (table >= (uint)_module.TableTypes.Length)
+                        throw WasmValidator.Invalid("unknown table");
+                    if (_module.TableTypes[table].ElementType != WasmValueType.FuncRef)
+                        throw WasmValidator.Invalid("type mismatch");
+                    if (typeIndex >= (uint)_module.Types.Length)
+                        throw WasmValidator.Invalid("unknown type");
+                    var type = _module.Types[typeIndex];
+                    Flush(_height - type.Parameters.Length - 1);
+                    int indexSlot = Slot(_height - 1);
+                    Pop(WasmValueType.I32);
+                    int argumentBase = Slot(_height - type.Parameters.Length);
+                    PopTypes(type.Parameters);
+                    PushTypes(type.Results);
+                    Emit(WasmIrOp.CallIndirect, (int)table, argumentBase, indexSlot, typeIndex);
+                    return;
+                }
             case 0x1A:
                 Pop();
                 return;
             case 0x1B:
-            {
-                int condition = Slot(_height - 1);
-                Pop(WasmValueType.I32);
-                var t1 = Pop();
-                var t2 = Pop();
-                if ((t1 != Unknown && !WasmValueTypes.IsNumeric(t1)) || (t2 != Unknown && !WasmValueTypes.IsNumeric(t2)))
-                    throw WasmValidator.Invalid("type mismatch");
-                if (t1 != t2 && t1 != Unknown && t2 != Unknown)
-                    throw WasmValidator.Invalid("type mismatch");
-                Push(t1 == Unknown ? t2 : t1);
-                int destination = Slot(_height - 1);
-                Emit(WasmIrOp.Select, destination, destination + 1, condition);
-                return;
-            }
-            case 0x1C:
-            {
-                uint count = _r.ReadU32();
-                if (count != 1)
-                    throw WasmValidator.Invalid("invalid result arity");
-                var type = _r.ReadValueType();
-                int condition = Slot(_height - 1);
-                Pop(WasmValueType.I32);
-                Pop(type);
-                Pop(type);
-                Push(type);
-                int destination = Slot(_height - 1);
-                Emit(WasmIrOp.Select, destination, destination + 1, condition);
-                return;
-            }
-            case 0x20:
-            {
-                uint local = ReadLocalIndex();
-                Push(_localTypes[local]);
-                _alias[_height - 1] = (int)local;
-                return;
-            }
-            case 0x21:
-            {
-                uint local = ReadLocalIndex();
-                int source = Source(_height - 1);
-                Pop(_localTypes[local]);
-                Materialize((int)local);
-                SetLocal((int)local, source);
-                return;
-            }
-            case 0x22:
-            {
-                uint local = ReadLocalIndex();
-                int source = Source(_height - 1);
-                Pop(_localTypes[local]);
-                Materialize((int)local);
-                SetLocal((int)local, source);
-                Push(_localTypes[local]);
-                _alias[_height - 1] = (int)local;
-                return;
-            }
-            case 0x23:
-            {
-                uint global = ReadGlobalIndex();
-                Push(_module.GlobalTypes[global].ValueType);
-                _producer = Emit(WasmIrOp.GlobalGet, Slot(_height - 1), (int)global);
-                return;
-            }
-            case 0x24:
-            {
-                uint global = ReadGlobalIndex();
-                var type = _module.GlobalTypes[global];
-                if (!type.Mutable)
-                    throw WasmValidator.Invalid("global is immutable");
-                int source = Source(_height - 1);
-                Pop(type.ValueType);
-                if (Counter((int)global, source))
+                {
+                    int condition = Slot(_height - 1);
+                    Pop(WasmValueType.I32);
+                    var t1 = Pop();
+                    var t2 = Pop();
+                    if ((t1 != Unknown && !WasmValueTypes.IsNumeric(t1)) || (t2 != Unknown && !WasmValueTypes.IsNumeric(t2)))
+                        throw WasmValidator.Invalid("type mismatch");
+                    if (t1 != t2 && t1 != Unknown && t2 != Unknown)
+                        throw WasmValidator.Invalid("type mismatch");
+                    Push(t1 == Unknown ? t2 : t1);
+                    int destination = Slot(_height - 1);
+                    Emit(WasmIrOp.Select, destination, destination + 1, condition);
                     return;
-                Emit(WasmIrOp.GlobalSet, (int)global, source);
-                return;
-            }
+                }
+            case 0x1C:
+                {
+                    uint count = _r.ReadU32();
+                    if (count != 1)
+                        throw WasmValidator.Invalid("invalid result arity");
+                    var type = _r.ReadValueType();
+                    int condition = Slot(_height - 1);
+                    Pop(WasmValueType.I32);
+                    Pop(type);
+                    Pop(type);
+                    Push(type);
+                    int destination = Slot(_height - 1);
+                    Emit(WasmIrOp.Select, destination, destination + 1, condition);
+                    return;
+                }
+            case 0x20:
+                {
+                    uint local = ReadLocalIndex();
+                    Push(_localTypes[local]);
+                    _alias[_height - 1] = (int)local;
+                    return;
+                }
+            case 0x21:
+                {
+                    uint local = ReadLocalIndex();
+                    int source = Source(_height - 1);
+                    Pop(_localTypes[local]);
+                    Materialize((int)local);
+                    SetLocal((int)local, source);
+                    return;
+                }
+            case 0x22:
+                {
+                    uint local = ReadLocalIndex();
+                    int source = Source(_height - 1);
+                    Pop(_localTypes[local]);
+                    Materialize((int)local);
+                    SetLocal((int)local, source);
+                    Push(_localTypes[local]);
+                    _alias[_height - 1] = (int)local;
+                    return;
+                }
+            case 0x23:
+                {
+                    uint global = ReadGlobalIndex();
+                    Push(_module.GlobalTypes[global].ValueType);
+                    _producer = Emit(WasmIrOp.GlobalGet, Slot(_height - 1), (int)global);
+                    return;
+                }
+            case 0x24:
+                {
+                    uint global = ReadGlobalIndex();
+                    var type = _module.GlobalTypes[global];
+                    if (!type.Mutable)
+                        throw WasmValidator.Invalid("global is immutable");
+                    int source = Source(_height - 1);
+                    Pop(type.ValueType);
+                    if (Counter((int)global, source))
+                        return;
+                    Emit(WasmIrOp.GlobalSet, (int)global, source);
+                    return;
+                }
             case 0x25:
-            {
-                uint table = ReadTableIndex();
-                int slot = Slot(_height - 1);
-                Pop(WasmValueType.I32);
-                Push(_module.TableTypes[table].ElementType);
-                Emit(WasmIrOp.TableGet, slot, (int)table);
-                return;
-            }
+                {
+                    uint table = ReadTableIndex();
+                    int slot = Slot(_height - 1);
+                    Pop(WasmValueType.I32);
+                    Push(_module.TableTypes[table].ElementType);
+                    Emit(WasmIrOp.TableGet, slot, (int)table);
+                    return;
+                }
             case 0x26:
-            {
-                uint table = ReadTableIndex();
-                int valueSlot = Slot(_height - 1);
-                int indexSlot = Slot(_height - 2);
-                Pop(_module.TableTypes[table].ElementType);
-                Pop(WasmValueType.I32);
-                Emit(WasmIrOp.TableSet, indexSlot, valueSlot, (int)table);
-                return;
-            }
+                {
+                    uint table = ReadTableIndex();
+                    int valueSlot = Slot(_height - 1);
+                    int indexSlot = Slot(_height - 2);
+                    Pop(_module.TableTypes[table].ElementType);
+                    Pop(WasmValueType.I32);
+                    Emit(WasmIrOp.TableSet, indexSlot, valueSlot, (int)table);
+                    return;
+                }
             case 0x28: Load(WasmIrOp.I32Load, WasmValueType.I32, 2); return;
             case 0x29: Load(WasmIrOp.I64Load, WasmValueType.I64, 3); return;
             case 0x2A: Load(WasmIrOp.I32Load, WasmValueType.F32, 2); return;
@@ -904,15 +904,15 @@ internal sealed class WasmFunctionCompiler
                 Emit(WasmIrOp.MemorySize, Slot(_height - 1));
                 return;
             case 0x40:
-            {
-                ReadZeroByte();
-                RequireMemory();
-                int slot = Slot(_height - 1);
-                Pop(WasmValueType.I32);
-                Push(WasmValueType.I32);
-                Emit(WasmIrOp.MemoryGrow, slot);
-                return;
-            }
+                {
+                    ReadZeroByte();
+                    RequireMemory();
+                    int slot = Slot(_height - 1);
+                    Pop(WasmValueType.I32);
+                    Push(WasmValueType.I32);
+                    Emit(WasmIrOp.MemoryGrow, slot);
+                    return;
+                }
             case 0x41:
                 Push(WasmValueType.I32);
                 _producer = Emit(WasmIrOp.Const, Slot(_height - 1), imm: (uint)_r.ReadS32());
@@ -934,26 +934,26 @@ internal sealed class WasmFunctionCompiler
                 Emit(WasmIrOp.Const, Slot(_height - 1));
                 return;
             case 0xD1:
-            {
-                int slot = Slot(_height - 1);
-                var type = Pop();
-                if (type != Unknown && !WasmValueTypes.IsReference(type))
-                    throw WasmValidator.Invalid("type mismatch");
-                Push(WasmValueType.I32);
-                Emit(WasmIrOp.RefIsNull, slot, slot);
-                return;
-            }
+                {
+                    int slot = Slot(_height - 1);
+                    var type = Pop();
+                    if (type != Unknown && !WasmValueTypes.IsReference(type))
+                        throw WasmValidator.Invalid("type mismatch");
+                    Push(WasmValueType.I32);
+                    Emit(WasmIrOp.RefIsNull, slot, slot);
+                    return;
+                }
             case 0xD2:
-            {
-                uint function = _r.ReadU32();
-                if (function >= (uint)_module.FunctionTypeIndices.Length)
-                    throw WasmValidator.Invalid("unknown function");
-                if (!_module.DeclaredFunctionReferences.Contains(function))
-                    throw WasmValidator.Invalid("undeclared function reference");
-                Push(WasmValueType.FuncRef);
-                Emit(WasmIrOp.RefFunc, Slot(_height - 1), (int)function);
-                return;
-            }
+                {
+                    uint function = _r.ReadU32();
+                    if (function >= (uint)_module.FunctionTypeIndices.Length)
+                        throw WasmValidator.Invalid("unknown function");
+                    if (!_module.DeclaredFunctionReferences.Contains(function))
+                        throw WasmValidator.Invalid("undeclared function reference");
+                    Push(WasmValueType.FuncRef);
+                    Emit(WasmIrOp.RefFunc, Slot(_height - 1), (int)function);
+                    return;
+                }
             case 0xFC:
                 StepPrefixed(_r.ReadU32());
                 return;
@@ -1244,95 +1244,95 @@ internal sealed class WasmFunctionCompiler
             case 6: Unary(WasmIrOp.I64TruncSatF64S, WasmValueType.F64, WasmValueType.I64); return;
             case 7: Unary(WasmIrOp.I64TruncSatF64U, WasmValueType.F64, WasmValueType.I64); return;
             case 8:
-            {
-                uint segment = _r.ReadU32();
-                ReadZeroByte();
-                RequireDataCount(segment);
-                RequireMemory();
-                ThreeI32(out int d, out int s, out int n);
-                Emit(WasmIrOp.MemoryInit, d, s, n, segment);
-                return;
-            }
+                {
+                    uint segment = _r.ReadU32();
+                    ReadZeroByte();
+                    RequireDataCount(segment);
+                    RequireMemory();
+                    ThreeI32(out int d, out int s, out int n);
+                    Emit(WasmIrOp.MemoryInit, d, s, n, segment);
+                    return;
+                }
             case 9:
-            {
-                uint segment = _r.ReadU32();
-                RequireDataCount(segment);
-                Emit(WasmIrOp.DataDrop, (int)segment);
-                return;
-            }
+                {
+                    uint segment = _r.ReadU32();
+                    RequireDataCount(segment);
+                    Emit(WasmIrOp.DataDrop, (int)segment);
+                    return;
+                }
             case 10:
-            {
-                ReadZeroByte();
-                ReadZeroByte();
-                RequireMemory();
-                ThreeI32(out int d, out int s, out int n);
-                Emit(WasmIrOp.MemoryCopy, d, s, n);
-                return;
-            }
+                {
+                    ReadZeroByte();
+                    ReadZeroByte();
+                    RequireMemory();
+                    ThreeI32(out int d, out int s, out int n);
+                    Emit(WasmIrOp.MemoryCopy, d, s, n);
+                    return;
+                }
             case 11:
-            {
-                ReadZeroByte();
-                RequireMemory();
-                ThreeI32(out int d, out int value, out int n);
-                Emit(WasmIrOp.MemoryFill, d, value, n);
-                return;
-            }
+                {
+                    ReadZeroByte();
+                    RequireMemory();
+                    ThreeI32(out int d, out int value, out int n);
+                    Emit(WasmIrOp.MemoryFill, d, value, n);
+                    return;
+                }
             case 12:
-            {
-                uint element = ReadElementIndex();
-                uint table = ReadTableIndex();
-                if (_module.Elements[element].ElementType != _module.TableTypes[table].ElementType)
-                    throw WasmValidator.Invalid("type mismatch");
-                ThreeI32(out int d, out int s, out int n);
-                Emit(WasmIrOp.TableInit, d, s, n, ((long)table << 32) | element);
-                return;
-            }
+                {
+                    uint element = ReadElementIndex();
+                    uint table = ReadTableIndex();
+                    if (_module.Elements[element].ElementType != _module.TableTypes[table].ElementType)
+                        throw WasmValidator.Invalid("type mismatch");
+                    ThreeI32(out int d, out int s, out int n);
+                    Emit(WasmIrOp.TableInit, d, s, n, ((long)table << 32) | element);
+                    return;
+                }
             case 13:
-            {
-                uint element = ReadElementIndex();
-                Emit(WasmIrOp.ElemDrop, (int)element);
-                return;
-            }
+                {
+                    uint element = ReadElementIndex();
+                    Emit(WasmIrOp.ElemDrop, (int)element);
+                    return;
+                }
             case 14:
-            {
-                uint destination = ReadTableIndex();
-                uint source = ReadTableIndex();
-                if (_module.TableTypes[destination].ElementType != _module.TableTypes[source].ElementType)
-                    throw WasmValidator.Invalid("type mismatch");
-                ThreeI32(out int d, out int s, out int n);
-                Emit(WasmIrOp.TableCopy, d, s, n, ((long)destination << 32) | source);
-                return;
-            }
+                {
+                    uint destination = ReadTableIndex();
+                    uint source = ReadTableIndex();
+                    if (_module.TableTypes[destination].ElementType != _module.TableTypes[source].ElementType)
+                        throw WasmValidator.Invalid("type mismatch");
+                    ThreeI32(out int d, out int s, out int n);
+                    Emit(WasmIrOp.TableCopy, d, s, n, ((long)destination << 32) | source);
+                    return;
+                }
             case 15:
-            {
-                uint table = ReadTableIndex();
-                int countSlot = Slot(_height - 1);
-                int initSlot = Slot(_height - 2);
-                Pop(WasmValueType.I32);
-                Pop(_module.TableTypes[table].ElementType);
-                Push(WasmValueType.I32);
-                Emit(WasmIrOp.TableGrow, initSlot, countSlot, (int)table);
-                return;
-            }
+                {
+                    uint table = ReadTableIndex();
+                    int countSlot = Slot(_height - 1);
+                    int initSlot = Slot(_height - 2);
+                    Pop(WasmValueType.I32);
+                    Pop(_module.TableTypes[table].ElementType);
+                    Push(WasmValueType.I32);
+                    Emit(WasmIrOp.TableGrow, initSlot, countSlot, (int)table);
+                    return;
+                }
             case 16:
-            {
-                uint table = ReadTableIndex();
-                Push(WasmValueType.I32);
-                Emit(WasmIrOp.TableSize, Slot(_height - 1), (int)table);
-                return;
-            }
+                {
+                    uint table = ReadTableIndex();
+                    Push(WasmValueType.I32);
+                    Emit(WasmIrOp.TableSize, Slot(_height - 1), (int)table);
+                    return;
+                }
             case 17:
-            {
-                uint table = ReadTableIndex();
-                int countSlot = Slot(_height - 1);
-                int valueSlot = Slot(_height - 2);
-                int indexSlot = Slot(_height - 3);
-                Pop(WasmValueType.I32);
-                Pop(_module.TableTypes[table].ElementType);
-                Pop(WasmValueType.I32);
-                Emit(WasmIrOp.TableFill, indexSlot, valueSlot, countSlot, table);
-                return;
-            }
+                {
+                    uint table = ReadTableIndex();
+                    int countSlot = Slot(_height - 1);
+                    int valueSlot = Slot(_height - 2);
+                    int indexSlot = Slot(_height - 3);
+                    Pop(WasmValueType.I32);
+                    Pop(_module.TableTypes[table].ElementType);
+                    Pop(WasmValueType.I32);
+                    Emit(WasmIrOp.TableFill, indexSlot, valueSlot, countSlot, table);
+                    return;
+                }
         }
         throw WasmReader.Malformed("illegal opcode");
     }

@@ -107,34 +107,34 @@ public class ZoneValueDriver<T> : Component
         switch (mode)
         {
             case ZoneValueMode.WeightedAverage:
-            {
-                float total = 0f;
-                T mean = default!;
-                foreach (var hit in _hits)
                 {
-                    if (!(hit.Weight > 0f))
-                        continue;
-                    total += hit.Weight;
-                    mean = total == hit.Weight ? hit.Value : blend(mean, hit.Value, hit.Weight / total);
+                    float total = 0f;
+                    T mean = default!;
+                    foreach (var hit in _hits)
+                    {
+                        if (!(hit.Weight > 0f))
+                            continue;
+                        total += hit.Weight;
+                        mean = total == hit.Weight ? hit.Value : blend(mean, hit.Value, hit.Weight / total);
+                    }
+                    if (total > 0f)
+                        result = total < 1f ? blend(fallback, mean, total) : mean;
+                    break;
                 }
-                if (total > 0f)
-                    result = total < 1f ? blend(fallback, mean, total) : mean;
-                break;
-            }
             case ZoneValueMode.BlendByPriority:
                 _hits.Sort(Ascending);
                 foreach (var hit in _hits)
                     result = blend(result, hit.Value, hit.Weight);
                 break;
             case ZoneValueMode.Additive:
-            {
-                var step = ValueOps<T>.Step;
-                if (step == null)
+                {
+                    var step = ValueOps<T>.Step;
+                    if (step == null)
+                        break;
+                    foreach (var hit in _hits)
+                        result = step(result, blend(default!, hit.Value, hit.Weight));
                     break;
-                foreach (var hit in _hits)
-                    result = step(result, blend(default!, hit.Value, hit.Weight));
-                break;
-            }
+                }
         }
         _hits.Clear();
         return result;

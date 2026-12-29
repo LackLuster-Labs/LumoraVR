@@ -228,7 +228,11 @@ public sealed partial class WorldsScreen : WidgetScreen, IDashboardKeyInput
 
     private QuickWorldEntry EntryOf(World world) => new()
     {
-        Key = KeyOf(world), Name = Management.WorldManager.DisplayName(world), Open = world, PictureInline = world.PreviewThumbnailBase64, Mature = IsMature(world),
+        Key = KeyOf(world),
+        Name = Management.WorldManager.DisplayName(world),
+        Open = world,
+        PictureInline = world.PreviewThumbnailBase64,
+        Mature = IsMature(world),
     };
 
     private List<QuickWorldEntry> OpenEntries()
@@ -430,7 +434,12 @@ public sealed partial class WorldsScreen : WidgetScreen, IDashboardKeyInput
             return;
         var request = new ModalRequest
         {
-            Title = RenameTitle, Invoker = Slot, Prompt = true, PromptInitial = list.Name, CancelIndex = 0, DefaultIndex = 1,
+            Title = RenameTitle,
+            Invoker = Slot,
+            Prompt = true,
+            PromptInitial = list.Name,
+            CancelIndex = 0,
+            DefaultIndex = 1,
             Completed = result =>
             {
                 string name = result.Text?.Trim() ?? string.Empty;

@@ -261,24 +261,24 @@ internal static class ExrDwa
                         ac, ref acAtValue, dc, ref dcAtValue);
                     break;
                 case Rle:
-                {
-                    int area = plane.Width * plane.Height;
-                    for (int row = 0; row < plane.Rows.Count; row++)
                     {
-                        int dst = plane.Rows[row];
-                        for (int x = 0; x < plane.Width; x++)
-                            for (int b = 0; b < plane.Bytes; b++)
-                                raw[dst + x * plane.Bytes + b] = rle[plane.Offset + b * area + row * plane.Width + x];
+                        int area = plane.Width * plane.Height;
+                        for (int row = 0; row < plane.Rows.Count; row++)
+                        {
+                            int dst = plane.Rows[row];
+                            for (int x = 0; x < plane.Width; x++)
+                                for (int b = 0; b < plane.Bytes; b++)
+                                    raw[dst + x * plane.Bytes + b] = rle[plane.Offset + b * area + row * plane.Width + x];
+                        }
+                        break;
                     }
-                    break;
-                }
                 default:
-                {
-                    int line = plane.Width * plane.Bytes;
-                    for (int row = 0; row < plane.Rows.Count; row++)
-                        Buffer.BlockCopy(unknown, plane.Offset + row * line, raw, plane.Rows[row], line);
-                    break;
-                }
+                    {
+                        int line = plane.Width * plane.Bytes;
+                        for (int row = 0; row < plane.Rows.Count; row++)
+                            Buffer.BlockCopy(unknown, plane.Offset + row * line, raw, plane.Rows[row], line);
+                        break;
+                    }
             }
         }
         return raw;

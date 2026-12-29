@@ -11,9 +11,9 @@ namespace Lumora.Script;
     Keywords = "magnitude, vector length, size")]
 public sealed class VectorLength : ValueNode
 {
-    [WasmBody(nameof(Two))] [return: Port("length")] public static float Run(float2 vector) => vector.Length;
-    [WasmBody(nameof(Three))] [return: Port("length")] public static float Run(float3 vector) => vector.Length;
-    [WasmBody(nameof(Four))] [return: Port("length")] public static float Run(float4 vector) => vector.Length;
+    [WasmBody(nameof(Two))][return: Port("length")] public static float Run(float2 vector) => vector.Length;
+    [WasmBody(nameof(Three))][return: Port("length")] public static float Run(float3 vector) => vector.Length;
+    [WasmBody(nameof(Four))][return: Port("length")] public static float Run(float4 vector) => vector.Length;
     [return: Port("length")] public static float Run(int2 vector) => (float)Math.Sqrt((double)vector.x * vector.x + (double)vector.y * vector.y);
 
     [return: Port("length")]

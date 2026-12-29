@@ -52,7 +52,7 @@ public class WorldManagerHook : IWorldManagerHook
     {
         // must happen before any slots are created
         var worldHook = WorldHook.Constructor();
-        world.Hook = worldHook;  
+        world.Hook = worldHook;
         worldHook.Initialize(world);
 
     }

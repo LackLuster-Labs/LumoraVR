@@ -11,5 +11,5 @@ public sealed class Invert : ShaderNode
 {
     [Glsl("vec4(mix({color}.rgb, 1.0 - {color}.rgb, {factor}), {color}.a)")]
     [return: Port("result")]
-    public static color Run([GlslDefault("vec4(1.0)")] [Port("color")] color source, float factor = 1f) => throw GpuOnly;
+    public static color Run([GlslDefault("vec4(1.0)")][Port("color")] color source, float factor = 1f) => throw GpuOnly;
 }

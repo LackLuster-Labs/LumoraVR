@@ -234,13 +234,13 @@ public class LatticeDeformer : Component
         }
         bool pin = PinEdges.Value;
         for (int k = 0; k <= _cells.z; k++)
-        for (int j = 0; j <= _cells.y; j++)
-        for (int i = 0; i <= _cells.x; i++)
-        {
-            int p = PointIndex(i, j, k);
-            _rest[p] = _boxMin + new float3(_boxSize.x * i / _cells.x, _boxSize.y * j / _cells.y, _boxSize.z * k / _cells.z);
-            _pinned[p] = pin && (i == 0 || j == 0 || k == 0 || i == _cells.x || j == _cells.y || k == _cells.z);
-        }
+            for (int j = 0; j <= _cells.y; j++)
+                for (int i = 0; i <= _cells.x; i++)
+                {
+                    int p = PointIndex(i, j, k);
+                    _rest[p] = _boxMin + new float3(_boxSize.x * i / _cells.x, _boxSize.y * j / _cells.y, _boxSize.z * k / _cells.z);
+                    _pinned[p] = pin && (i == 0 || j == 0 || k == 0 || i == _cells.x || j == _cells.y || k == _cells.z);
+                }
 
         int n = positions.Length;
         if (_vertexCell.Length != n)
@@ -472,19 +472,19 @@ public class LatticeDeformer : Component
             return;
         ClearHandles();
         for (int k = 0; k <= _cells.z; k++)
-        for (int j = 0; j <= _cells.y; j++)
-        for (int i = 0; i <= _cells.x; i++)
-        {
-            int p = PointIndex(i, j, k);
-            if (_pinned[p])
-            {
-                Handles.Add(null);
-                continue;
-            }
-            var handle = Slot.AddSlot($"{HandleName} {i} {j} {k}");
-            handle.LocalPosition.Value = _rest[p];
-            Handles.Add(handle);
-        }
+            for (int j = 0; j <= _cells.y; j++)
+                for (int i = 0; i <= _cells.x; i++)
+                {
+                    int p = PointIndex(i, j, k);
+                    if (_pinned[p])
+                    {
+                        Handles.Add(null);
+                        continue;
+                    }
+                    var handle = Slot.AddSlot($"{HandleName} {i} {j} {k}");
+                    handle.LocalPosition.Value = _rest[p];
+                    Handles.Add(handle);
+                }
     }
 
     // only the handle slots MakeHandles put here go, a slot named in by hand stays

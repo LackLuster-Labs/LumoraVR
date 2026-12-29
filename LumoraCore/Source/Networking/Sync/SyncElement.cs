@@ -61,7 +61,7 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
 
         World = world;
         world.ReferenceController.RegisterObject(this);
-        
+
         world.SyncController?.RegisterSyncElement(this);
 
         WasChanged = true;
@@ -325,7 +325,7 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
     public bool IsHooked => ResolveActiveLink()?.IsHooking ?? false;
 
     protected virtual string Name => GetType().Name;
-    
+
     public abstract SyncMemberType MemberType { get; }
 
     public virtual string ParentHierarchyToString() => Name;

@@ -83,7 +83,8 @@ public sealed partial class BakedLightingHook
         {
             var c = Pixel(color, i);
             if (srgb) c = c.SrgbToLinear();
-            float gain = encoding switch {
+            float gain = encoding switch
+            {
                 LightmapEncoding.RGBM => multiplier * MathF.Pow(System.Math.Max(0f, c.A), exponent),
                 LightmapEncoding.DoubleLdr => multiplier,
                 _ => 1f,

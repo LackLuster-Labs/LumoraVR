@@ -249,76 +249,76 @@ public sealed class UnityAnimatorController
             switch (d.ClassId)
             {
                 case 1107:
-                {
-                    var machine = new StateMachine { Id = d.FileId, Name = d["m_Name"]?.Text ?? "", DefaultState = d["m_DefaultState"]?.Ref.FileId ?? 0 };
-                    if (d["m_ChildStates"] is UnitySeq states)
-                        foreach (var s in states.Items)
-                            machine.States.Add(s["m_State"]?.Ref.FileId ?? 0);
-                    if (d["m_ChildStateMachines"] is UnitySeq machines)
-                        foreach (var m in machines.Items)
-                            machine.Machines.Add(m["m_StateMachine"]?.Ref.FileId ?? 0);
-                    Ids(d["m_AnyStateTransitions"], machine.AnyTransitions);
-                    Ids(d["m_EntryTransitions"], machine.EntryTransitions);
-                    Ids(d["m_StateMachineBehaviours"], machine.Behaviours);
-                    if (d["m_StateMachineTransitions"] is UnitySeq exits)
-                        foreach (var e in exits.Items)
-                        {
-                            long from = e["first"]?.Ref.FileId ?? 0;
-                            var list = new List<long>();
-                            Ids(e["second"], list);
-                            if (from != 0 && list.Count > 0)
-                                machine.MachineTransitions[from] = list;
-                        }
-                    controller.Machines[d.FileId] = machine;
-                    break;
-                }
-                case 1102:
-                {
-                    var state = new State
                     {
-                        Id = d.FileId,
-                        Name = d["m_Name"]?.Text ?? "",
-                        Motion = d["m_Motion"]?.Ref ?? default,
-                        WriteDefaults = (d["m_WriteDefaultValues"]?.Int(1) ?? 1) != 0,
-                        TimeParameter = (d["m_TimeParameterActive"]?.Int() ?? 0) != 0 ? d["m_TimeParameter"]?.Text : null,
-                        Speed = d["m_Speed"]?.Float(1f) ?? 1f,
-                        SpeedParameter = (d["m_SpeedParameterActive"]?.Int() ?? 0) != 0 ? d["m_SpeedParameter"]?.Text : null,
-                        CycleOffset = d["m_CycleOffset"]?.Float() ?? 0f,
-                        Mirror = (d["m_Mirror"]?.Int() ?? 0) != 0,
-                        MirrorParameter = (d["m_MirrorParameterActive"]?.Int() ?? 0) != 0 ? d["m_MirrorParameter"]?.Text : null,
-                        CycleOffsetParameter = (d["m_CycleOffsetParameterActive"]?.Int() ?? 0) != 0 ? d["m_CycleOffsetParameter"]?.Text : null,
-                    };
-                    Ids(d["m_Transitions"], state.Transitions);
-                    Ids(d["m_StateMachineBehaviours"], state.Behaviours);
-                    controller.States[d.FileId] = state;
-                    break;
-                }
+                        var machine = new StateMachine { Id = d.FileId, Name = d["m_Name"]?.Text ?? "", DefaultState = d["m_DefaultState"]?.Ref.FileId ?? 0 };
+                        if (d["m_ChildStates"] is UnitySeq states)
+                            foreach (var s in states.Items)
+                                machine.States.Add(s["m_State"]?.Ref.FileId ?? 0);
+                        if (d["m_ChildStateMachines"] is UnitySeq machines)
+                            foreach (var m in machines.Items)
+                                machine.Machines.Add(m["m_StateMachine"]?.Ref.FileId ?? 0);
+                        Ids(d["m_AnyStateTransitions"], machine.AnyTransitions);
+                        Ids(d["m_EntryTransitions"], machine.EntryTransitions);
+                        Ids(d["m_StateMachineBehaviours"], machine.Behaviours);
+                        if (d["m_StateMachineTransitions"] is UnitySeq exits)
+                            foreach (var e in exits.Items)
+                            {
+                                long from = e["first"]?.Ref.FileId ?? 0;
+                                var list = new List<long>();
+                                Ids(e["second"], list);
+                                if (from != 0 && list.Count > 0)
+                                    machine.MachineTransitions[from] = list;
+                            }
+                        controller.Machines[d.FileId] = machine;
+                        break;
+                    }
+                case 1102:
+                    {
+                        var state = new State
+                        {
+                            Id = d.FileId,
+                            Name = d["m_Name"]?.Text ?? "",
+                            Motion = d["m_Motion"]?.Ref ?? default,
+                            WriteDefaults = (d["m_WriteDefaultValues"]?.Int(1) ?? 1) != 0,
+                            TimeParameter = (d["m_TimeParameterActive"]?.Int() ?? 0) != 0 ? d["m_TimeParameter"]?.Text : null,
+                            Speed = d["m_Speed"]?.Float(1f) ?? 1f,
+                            SpeedParameter = (d["m_SpeedParameterActive"]?.Int() ?? 0) != 0 ? d["m_SpeedParameter"]?.Text : null,
+                            CycleOffset = d["m_CycleOffset"]?.Float() ?? 0f,
+                            Mirror = (d["m_Mirror"]?.Int() ?? 0) != 0,
+                            MirrorParameter = (d["m_MirrorParameterActive"]?.Int() ?? 0) != 0 ? d["m_MirrorParameter"]?.Text : null,
+                            CycleOffsetParameter = (d["m_CycleOffsetParameterActive"]?.Int() ?? 0) != 0 ? d["m_CycleOffsetParameter"]?.Text : null,
+                        };
+                        Ids(d["m_Transitions"], state.Transitions);
+                        Ids(d["m_StateMachineBehaviours"], state.Behaviours);
+                        controller.States[d.FileId] = state;
+                        break;
+                    }
                 case 1101:
                 case 1109:
-                {
-                    var transition = new Transition
                     {
-                        Id = d.FileId,
-                        DstState = d["m_DstState"]?.Ref.FileId ?? 0,
-                        DstMachine = d["m_DstStateMachine"]?.Ref.FileId ?? 0,
-                        IsExit = (d["m_IsExit"]?.Int() ?? 0) != 0,
-                        HasExitTime = (d["m_HasExitTime"]?.Int() ?? 0) != 0,
-                        ExitTime = d["m_ExitTime"]?.Float() ?? 0f,
-                        Duration = MathF.Max(0f, d["m_TransitionDuration"]?.Float() ?? 0f),
-                        FixedDuration = (d["m_HasFixedDuration"]?.Int() ?? 0) != 0,
-                        Offset = d["m_TransitionOffset"]?.Float() ?? 0f,
-                        CanTransitionToSelf = (d["m_CanTransitionToSelf"]?.Int(1) ?? 1) != 0,
-                        Muted = (d["m_Mute"]?.Int() ?? 0) != 0,
-                        Solo = (d["m_Solo"]?.Int() ?? 0) != 0,
-                        InterruptionSource = d["m_InterruptionSource"]?.Int() ?? 0,
-                        OrderedInterruption = (d["m_OrderedInterruption"]?.Int(1) ?? 1) != 0,
-                    };
-                    if (d["m_Conditions"] is UnitySeq conditions)
-                        foreach (var c in conditions.Items)
-                            transition.Conditions.Add(new Condition(c["m_ConditionMode"]?.Int() ?? 0, c["m_ConditionEvent"]?.Text ?? "", c["m_EventTreshold"]?.Float() ?? 0f));
-                    controller.Transitions[d.FileId] = transition;
-                    break;
-                }
+                        var transition = new Transition
+                        {
+                            Id = d.FileId,
+                            DstState = d["m_DstState"]?.Ref.FileId ?? 0,
+                            DstMachine = d["m_DstStateMachine"]?.Ref.FileId ?? 0,
+                            IsExit = (d["m_IsExit"]?.Int() ?? 0) != 0,
+                            HasExitTime = (d["m_HasExitTime"]?.Int() ?? 0) != 0,
+                            ExitTime = d["m_ExitTime"]?.Float() ?? 0f,
+                            Duration = MathF.Max(0f, d["m_TransitionDuration"]?.Float() ?? 0f),
+                            FixedDuration = (d["m_HasFixedDuration"]?.Int() ?? 0) != 0,
+                            Offset = d["m_TransitionOffset"]?.Float() ?? 0f,
+                            CanTransitionToSelf = (d["m_CanTransitionToSelf"]?.Int(1) ?? 1) != 0,
+                            Muted = (d["m_Mute"]?.Int() ?? 0) != 0,
+                            Solo = (d["m_Solo"]?.Int() ?? 0) != 0,
+                            InterruptionSource = d["m_InterruptionSource"]?.Int() ?? 0,
+                            OrderedInterruption = (d["m_OrderedInterruption"]?.Int(1) ?? 1) != 0,
+                        };
+                        if (d["m_Conditions"] is UnitySeq conditions)
+                            foreach (var c in conditions.Items)
+                                transition.Conditions.Add(new Condition(c["m_ConditionMode"]?.Int() ?? 0, c["m_ConditionEvent"]?.Text ?? "", c["m_EventTreshold"]?.Float() ?? 0f));
+                        controller.Transitions[d.FileId] = transition;
+                        break;
+                    }
                 case 206:
                     controller.BlendTrees[d.FileId] = ReadTree(d);
                     break;
@@ -415,7 +415,9 @@ public sealed class UnityAnimatorController
         if (d["enterPoseSpace"] != null)
             return new PoseSpace
             {
-                Id = d.FileId, Enter = (d["enterPoseSpace"]?.Int() ?? 0) != 0, FixedDelay = (d["fixedDelay"]?.Int(1) ?? 1) != 0,
+                Id = d.FileId,
+                Enter = (d["enterPoseSpace"]?.Int() ?? 0) != 0,
+                FixedDelay = (d["fixedDelay"]?.Int(1) ?? 1) != 0,
                 Delay = MathF.Max(0f, d["delayTime"]?.Float() ?? 0f),
             };
         // a leftover station script carries disableLocomotion among a dozen other switches and runs nowhere -xlinka
@@ -426,9 +428,14 @@ public sealed class UnityAnimatorController
 
     internal static BlendTree ReadTree(UnityDocument d, string? assetGuid = null)
     {
-        var tree = new BlendTree { Id = d.FileId, Type = d["m_BlendType"]?.Int() ?? 0,
-            Parameter = d["m_BlendParameter"]?.Text ?? "", ParameterY = d["m_BlendParameterY"]?.Text ?? "",
-            Normalized = (d["m_NormalizedBlendValues"]?.Int() ?? 0) != 0 };
+        var tree = new BlendTree
+        {
+            Id = d.FileId,
+            Type = d["m_BlendType"]?.Int() ?? 0,
+            Parameter = d["m_BlendParameter"]?.Text ?? "",
+            ParameterY = d["m_BlendParameterY"]?.Text ?? "",
+            Normalized = (d["m_NormalizedBlendValues"]?.Int() ?? 0) != 0
+        };
         if (d["m_Childs"] is UnitySeq children)
             foreach (var c in children.Items)
             {
@@ -499,9 +506,16 @@ public sealed class UnityAnimatorController
         {
             var layer = new Layer
             {
-                Name = l.Name, Index = baseIndex + l.Index, Machine = Fresh(l.Machine), Weight = l.Weight, Additive = l.Additive,
-                Mask = l.Mask, SyncedLayer = l.SyncedLayer >= 0 ? baseIndex + l.SyncedLayer : -1, Playable = playable,
-                PlayableIndex = l.PlayableIndex, Tag = tag,
+                Name = l.Name,
+                Index = baseIndex + l.Index,
+                Machine = Fresh(l.Machine),
+                Weight = l.Weight,
+                Additive = l.Additive,
+                Mask = l.Mask,
+                SyncedLayer = l.SyncedLayer >= 0 ? baseIndex + l.SyncedLayer : -1,
+                Playable = playable,
+                PlayableIndex = l.PlayableIndex,
+                Tag = tag,
             };
             foreach (var (state, motion) in l.SyncedMotions)
                 layer.SyncedMotions[Fresh(state)] = Motion(motion);
@@ -527,9 +541,18 @@ public sealed class UnityAnimatorController
         {
             var state = new State
             {
-                Id = Fresh(id), Name = s.Name, Motion = Motion(s.Motion), WriteDefaults = s.WriteDefaults, TimeParameter = Name(s.TimeParameter),
-                Speed = s.Speed, SpeedParameter = Name(s.SpeedParameter), CycleOffset = s.CycleOffset, Mirror = s.Mirror,
-                MirrorParameter = Name(s.MirrorParameter), CycleOffsetParameter = Name(s.CycleOffsetParameter), EyesAnimated = s.EyesAnimated,
+                Id = Fresh(id),
+                Name = s.Name,
+                Motion = Motion(s.Motion),
+                WriteDefaults = s.WriteDefaults,
+                TimeParameter = Name(s.TimeParameter),
+                Speed = s.Speed,
+                SpeedParameter = Name(s.SpeedParameter),
+                CycleOffset = s.CycleOffset,
+                Mirror = s.Mirror,
+                MirrorParameter = Name(s.MirrorParameter),
+                CycleOffsetParameter = Name(s.CycleOffsetParameter),
+                EyesAnimated = s.EyesAnimated,
             };
             state.Transitions.AddRange(s.Transitions); Remap(state.Transitions);
             state.Behaviours.AddRange(s.Behaviours); Remap(state.Behaviours);
@@ -539,9 +562,19 @@ public sealed class UnityAnimatorController
         {
             var transition = new Transition
             {
-                Id = Fresh(id), DstState = Fresh(t.DstState), DstMachine = Fresh(t.DstMachine), IsExit = t.IsExit, HasExitTime = t.HasExitTime,
-                ExitTime = t.ExitTime, Duration = t.Duration, FixedDuration = t.FixedDuration, Offset = t.Offset,
-                CanTransitionToSelf = t.CanTransitionToSelf, Muted = t.Muted, Solo = t.Solo, InterruptionSource = t.InterruptionSource,
+                Id = Fresh(id),
+                DstState = Fresh(t.DstState),
+                DstMachine = Fresh(t.DstMachine),
+                IsExit = t.IsExit,
+                HasExitTime = t.HasExitTime,
+                ExitTime = t.ExitTime,
+                Duration = t.Duration,
+                FixedDuration = t.FixedDuration,
+                Offset = t.Offset,
+                CanTransitionToSelf = t.CanTransitionToSelf,
+                Muted = t.Muted,
+                Solo = t.Solo,
+                InterruptionSource = t.InterruptionSource,
                 OrderedInterruption = t.OrderedInterruption,
             };
             foreach (var c in t.Conditions)
@@ -595,9 +628,21 @@ public sealed class UnityAnimatorController
         {
             var copy = new PlayAudio
             {
-                SourcePath = a.SourcePath, Order = a.Order, Parameter = Name(a.Parameter) ?? "", Volume = a.Volume, Pitch = a.Pitch,
-                VolumeApply = a.VolumeApply, PitchApply = a.PitchApply, ClipsApply = a.ClipsApply, LoopApply = a.LoopApply, Loop = a.Loop,
-                Delay = a.Delay, PlayOnEnter = a.PlayOnEnter, StopOnEnter = a.StopOnEnter, PlayOnExit = a.PlayOnExit, StopOnExit = a.StopOnExit,
+                SourcePath = a.SourcePath,
+                Order = a.Order,
+                Parameter = Name(a.Parameter) ?? "",
+                Volume = a.Volume,
+                Pitch = a.Pitch,
+                VolumeApply = a.VolumeApply,
+                PitchApply = a.PitchApply,
+                ClipsApply = a.ClipsApply,
+                LoopApply = a.LoopApply,
+                Loop = a.Loop,
+                Delay = a.Delay,
+                PlayOnEnter = a.PlayOnEnter,
+                StopOnEnter = a.StopOnEnter,
+                PlayOnExit = a.PlayOnExit,
+                StopOnExit = a.StopOnExit,
             };
             copy.Clips.AddRange(a.Clips);
             return copy;

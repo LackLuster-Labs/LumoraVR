@@ -14,11 +14,11 @@ namespace LiteNetLib
     [Flags]
     public enum ConnectionState : byte
     {
-        Outgoing         = 1 << 1,
-        Connected         = 1 << 2,
+        Outgoing = 1 << 1,
+        Connected = 1 << 2,
         ShutdownRequested = 1 << 3,
-        Disconnected      = 1 << 4,
-        EndPointChange    = 1 << 5,
+        Disconnected = 1 << 4,
+        EndPointChange = 1 << 5,
         Any = Outgoing | Connected | ShutdownRequested | EndPointChange
     }
 
@@ -127,7 +127,7 @@ namespace LiteNetLib
         public int RemoteId { get; private set; }
 
         // One-way milliseconds, estimated as RTT / 2.
-        public int Ping => _avgRtt/2;
+        public int Ping => _avgRtt / 2;
 
         // Milliseconds.
         public int RoundTripTime => _avgRtt;
@@ -198,7 +198,7 @@ namespace LiteNetLib
             _connectionState = ConnectionState.Connected;
             _mergeData = new NetPacket(PacketProperty.Merged, NetConstants.MaxPacketSize);
             _pongPacket = new NetPacket(PacketProperty.Pong, 0);
-            _pingPacket = new NetPacket(PacketProperty.Ping, 0) {Sequence = 1};
+            _pingPacket = new NetPacket(PacketProperty.Ping, 0) { Sequence = 1 };
 
             _unreliableSecondQueue = new NetPacket[8];
             _unreliableChannel = new NetPacket[8];
@@ -293,7 +293,7 @@ namespace LiteNetLib
                 lock (_unreliableChannelLock)
                 {
                     if (_unreliablePendingCount == _unreliableChannel.Length)
-                        Array.Resize(ref _unreliableChannel, _unreliablePendingCount*2);
+                        Array.Resize(ref _unreliableChannel, _unreliablePendingCount * 2);
                     _unreliableChannel[_unreliablePendingCount++] = packet._packet;
                 }
             }
@@ -502,12 +502,12 @@ namespace LiteNetLib
             data.CopyTo(new Span<byte>(packet.RawData, headerSize, length));
             packet.UserData = userData;
 
-            if (channel == null) 
+            if (channel == null)
             {
                 lock (_unreliableChannelLock)
                 {
                     if (_unreliablePendingCount == _unreliableChannel.Length)
-                        Array.Resize(ref _unreliableChannel, _unreliablePendingCount*2);
+                        Array.Resize(ref _unreliableChannel, _unreliablePendingCount * 2);
                     _unreliableChannel[_unreliablePendingCount++] = packet;
                 }
             }
@@ -571,7 +571,7 @@ namespace LiteNetLib
                 //reset time for reconnect protection
                 Interlocked.Exchange(ref _timeSinceLastPacket, 0);
 
-                _shutdownPacket = new NetPacket(PacketProperty.Disconnect, length) {ConnectionNumber = _connectNum};
+                _shutdownPacket = new NetPacket(PacketProperty.Disconnect, length) { ConnectionNumber = _connectNum };
                 FastBitConverter.GetBytes(_shutdownPacket.RawData, 1, _connectTime);
                 if (_shutdownPacket.Size >= _mtu)
                 {
@@ -592,7 +592,7 @@ namespace LiteNetLib
         {
             _rtt += roundTripTime;
             _rttCount++;
-            _avgRtt = _rtt/_rttCount;
+            _avgRtt = _rtt / _rttCount;
             _resendDelay = ResendFixedDelay + _avgRtt * ResendRttMultiplier;
         }
 
@@ -651,7 +651,7 @@ namespace LiteNetLib
                     var fragment = fragments[i];
                     int writtenSize = fragment.Size - NetConstants.FragmentedHeaderTotalSize;
 
-                    if (pos+writtenSize > resultingPacket.RawData.Length)
+                    if (pos + writtenSize > resultingPacket.RawData.Length)
                     {
                         _holdedFragments.Remove(packetFragId);
                         NetDebug.WriteError($"Fragment error pos: {pos + writtenSize} >= resultPacketSize: {resultingPacket.RawData.Length} , totalSize: {incomingFragments.TotalSize}");
@@ -680,7 +680,7 @@ namespace LiteNetLib
 
                 NetManager.CreateReceiveEvent(resultingPacket, method, (byte)(packetChannelId / NetConstants.ChannelTypeCount), 0, this);
             }
-            else 
+            else
             {
                 NetManager.CreateReceiveEvent(p, method, (byte)(p.ChannelId / NetConstants.ChannelTypeCount), NetConstants.ChanneledHeaderSize, this);
             }
@@ -707,14 +707,14 @@ namespace LiteNetLib
                 packet.Property = PacketProperty.MtuOk;
                 NetManager.SendRawAndRecycle(packet, this);
             }
-            else if(receivedMtu > _mtu && !_finishMtu) 
+            else if (receivedMtu > _mtu && !_finishMtu)
             {
                 if (receivedMtu != NetConstants.PossibleMtu[_mtuIdx + 1] - NetManager.ExtraPacketSizeForLayer)
                     return;
 
                 lock (_mtuMutex)
                 {
-                    SetMtu(_mtuIdx+1);
+                    SetMtu(_mtuIdx + 1);
                 }
                 if (_mtuIdx == NetConstants.PossibleMtu.Length - 1)
                     _finishMtu = true;
@@ -748,7 +748,7 @@ namespace LiteNetLib
                 int newMtu = NetConstants.PossibleMtu[_mtuIdx + 1] - NetManager.ExtraPacketSizeForLayer;
                 var p = NetManager.PoolGetPacket(newMtu);
                 p.Property = PacketProperty.MtuCheck;
-                FastBitConverter.GetBytes(p.RawData, 1, newMtu);         
+                FastBitConverter.GetBytes(p.RawData, 1, newMtu);
                 FastBitConverter.GetBytes(p.RawData, p.Size - 4, newMtu);
 
                 //Must check result for MTU fix
@@ -770,7 +770,7 @@ namespace LiteNetLib
                     if (connRequest.ConnectionTime == _connectTime)
                     {
                         var localBytes = connRequest.TargetAddress;
-                        for (int i = _cachedSocketAddr.Size-1; i >= 0; i--)
+                        for (int i = _cachedSocketAddr.Size - 1; i >= 0; i--)
                         {
                             byte rb = _cachedSocketAddr[i];
                             if (rb == localBytes[i])
@@ -879,7 +879,7 @@ namespace LiteNetLib
                     {
                         _pingTimer.Stop();
                         int elapsedMs = (int)_pingTimer.ElapsedMilliseconds;
-                        _remoteDelta = BitConverter.ToInt64(packet.RawData, 3) + (elapsedMs * TimeSpan.TicksPerMillisecond ) / 2 - DateTime.UtcNow.Ticks;
+                        _remoteDelta = BitConverter.ToInt64(packet.RawData, 3) + (elapsedMs * TimeSpan.TicksPerMillisecond) / 2 - DateTime.UtcNow.Ticks;
                         UpdateRoundTripTime(elapsedMs);
                         NetManager.ConnectionLatencyUpdated(this, elapsedMs / 2);
                         NetDebug.Write($"[PP]Ping: {packet.Sequence} - {elapsedMs} - {_remoteDelta}");

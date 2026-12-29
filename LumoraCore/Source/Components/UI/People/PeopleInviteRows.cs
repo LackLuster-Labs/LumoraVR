@@ -85,10 +85,22 @@ internal sealed class PeopleInviteTemplate : ListingRowTemplate
 
         var inviteRow = new InviteRow
         {
-            Card = SettingsUI.Rect(card), Panel = panel, Picture = picture, Dim = dimSlot, World = world, Access = access,
+            Card = SettingsUI.Rect(card),
+            Panel = panel,
+            Picture = picture,
+            Dim = dimSlot,
+            World = world,
+            Access = access,
             AccessRect = SettingsUI.Rect(accessSlot),
-            From = from, Host = host, HostLink = hostLink, Users = users, Meta = meta, Join = join, Copy = copy,
-            Pictures = _pictures, More = more,
+            From = from,
+            Host = host,
+            HostLink = hostLink,
+            Users = users,
+            Meta = meta,
+            Join = join,
+            Copy = copy,
+            Pictures = _pictures,
+            More = more,
         };
         _relay.Register(join.Button, inviteRow, 0);
         _relay.Register(copy.Button, inviteRow, 1);

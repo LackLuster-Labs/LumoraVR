@@ -63,17 +63,17 @@ internal static class UnityYamlWriter
                 sb.Append(" []\n");
                 break;
             case UnitySeq seq:
-            {
-                sb.Append('\n');
-                // a list under a key sits at the key's own indent, a list in a list one level in
-                int at = item ? indent + 2 : indent;
-                foreach (var entry in seq.Items)
                 {
-                    sb.Append(' ', at).Append('-');
-                    Value(sb, entry, at, replace, depth + 1, item: true);
+                    sb.Append('\n');
+                    // a list under a key sits at the key's own indent, a list in a list one level in
+                    int at = item ? indent + 2 : indent;
+                    foreach (var entry in seq.Items)
+                    {
+                        sb.Append(' ', at).Append('-');
+                        Value(sb, entry, at, replace, depth + 1, item: true);
+                    }
+                    break;
                 }
-                break;
-            }
             default:
                 sb.Append(' ').Append(Scalar(value.Text ?? "")).Append('\n');
                 break;

@@ -152,7 +152,7 @@ public static class NodeOverloadInference
     {
         yield return type;
         foreach (var argument in type.Arguments)
-        foreach (var part in Parts(argument))
-            yield return part;
+            foreach (var part in Parts(argument))
+                yield return part;
     }
 }

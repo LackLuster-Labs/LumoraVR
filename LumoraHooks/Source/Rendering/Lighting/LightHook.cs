@@ -373,7 +373,8 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
         var bakedLight = BakedLight.For(Owner);
         bool hasBake = bakedLight is { IsDestroyed: false, HasBake: true }
             && (bakedLight.Light.Target == null || bakedLight.Light.Target == Owner);
-        var bakeMode = hasBake ? bakedLight!.Mode.Value switch {
+        var bakeMode = hasBake ? bakedLight!.Mode.Value switch
+        {
             BakedLightMode.Static => Light3D.BakeMode.Static,
             BakedLightMode.Indirect => Light3D.BakeMode.Dynamic,
             _ => Light3D.BakeMode.Disabled,

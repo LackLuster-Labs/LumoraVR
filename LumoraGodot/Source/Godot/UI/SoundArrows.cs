@@ -82,15 +82,20 @@ internal sealed class SoundArrows
             _mesh = new ImmediateMesh();
             _view = new MeshInstance3D
             {
-                Name = "SoundArrows", Mesh = _mesh, Layers = RenderHelper.EYES_ONLY_LAYER,
+                Name = "SoundArrows",
+                Mesh = _mesh,
+                Layers = RenderHelper.EYES_ONLY_LAYER,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
                 IgnoreOcclusionCulling = true,
                 MaterialOverride = new StandardMaterial3D
                 {
                     ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                     CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                    NoDepthTest = true, DisableFog = true, VertexColorUseAsAlbedo = true,
-                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha, RenderPriority = 127
+                    NoDepthTest = true,
+                    DisableFog = true,
+                    VertexColorUseAsAlbedo = true,
+                    Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                    RenderPriority = 127
                 }
             };
             camera.AddChild(_view);

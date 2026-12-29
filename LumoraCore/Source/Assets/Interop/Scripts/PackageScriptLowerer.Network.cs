@@ -370,13 +370,13 @@ public sealed partial class PackageScriptLowerer
                     Here();
                     break;
                 case 1:
-                {
-                    var branch = new LoomNodeStatement { Keyword = "if", Call = KeywordCall("if", ("condition", ownerHere)), Main = new LoomBlock(), Else = new LoomBlock() };
-                    c.Emit(branch);
-                    Inside(c, branch.Main, Here);
-                    Inside(c, branch.Else, () => Send(Lit(1)));
-                    break;
-                }
+                    {
+                        var branch = new LoomNodeStatement { Keyword = "if", Call = KeywordCall("if", ("condition", ownerHere)), Main = new LoomBlock(), Else = new LoomBlock() };
+                        c.Emit(branch);
+                        Inside(c, branch.Main, Here);
+                        Inside(c, branch.Else, () => Send(Lit(1)));
+                        break;
+                    }
                 case 2:
                     Send(Lit(2));
                     break;

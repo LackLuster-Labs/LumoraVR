@@ -401,37 +401,37 @@ public sealed partial class PackageProgramLifter
                     }
                     continue;
                 case Exit.Branch:
-                {
-                    var join = Join(shape, block, loop);
-                    var then = shape.Function.Blocks.GetValueOrDefault(block.Then);
-                    var otherwise = block.Else >= 0 ? shape.Function.Blocks.GetValueOrDefault(block.Else) : null;
-                    var branch = new Branch { Test = block.TestText ?? "false" };
-                    branch.Then = then != null ? Emit(shape, then, join, loop, false) : new List<Statement> { new Leave("return") };
-                    branch.Else = otherwise != null ? Emit(shape, otherwise, join, loop, false) : new List<Statement> { new Leave("return") };
-                    output.Add(branch);
-                    if (join == null)
-                        return output;
-                    block = join;
-                    continue;
-                }
-                case Exit.Switch:
-                {
-                    var join = Join(shape, block, loop);
-                    // the case number is read once into a value of its own, so each case is its own test and a long
-                    // switch never nests
-                    var held = SwitchValue(shape.Function);
-                    output.Add(new Line(held + " = " + (block.TestText ?? "0") + ";"));
-                    foreach (var (target, cases) in block.Cases)
                     {
-                        var arm = shape.Function.Blocks.GetValueOrDefault(target);
-                        var match = string.Join(" || ", cases.Select(k => "(" + held + " == " + k.ToString(CultureInfo.InvariantCulture) + ")"));
-                        output.Add(new Branch { Test = match, Then = arm != null ? Emit(shape, arm, join, loop, false) : new List<Statement>() });
+                        var join = Join(shape, block, loop);
+                        var then = shape.Function.Blocks.GetValueOrDefault(block.Then);
+                        var otherwise = block.Else >= 0 ? shape.Function.Blocks.GetValueOrDefault(block.Else) : null;
+                        var branch = new Branch { Test = block.TestText ?? "false" };
+                        branch.Then = then != null ? Emit(shape, then, join, loop, false) : new List<Statement> { new Leave("return") };
+                        branch.Else = otherwise != null ? Emit(shape, otherwise, join, loop, false) : new List<Statement> { new Leave("return") };
+                        output.Add(branch);
+                        if (join == null)
+                            return output;
+                        block = join;
+                        continue;
                     }
-                    if (join == null)
-                        return output;
-                    block = join;
-                    continue;
-                }
+                case Exit.Switch:
+                    {
+                        var join = Join(shape, block, loop);
+                        // the case number is read once into a value of its own, so each case is its own test and a long
+                        // switch never nests
+                        var held = SwitchValue(shape.Function);
+                        output.Add(new Line(held + " = " + (block.TestText ?? "0") + ";"));
+                        foreach (var (target, cases) in block.Cases)
+                        {
+                            var arm = shape.Function.Blocks.GetValueOrDefault(target);
+                            var match = string.Join(" || ", cases.Select(k => "(" + held + " == " + k.ToString(CultureInfo.InvariantCulture) + ")"));
+                            output.Add(new Branch { Test = match, Then = arm != null ? Emit(shape, arm, join, loop, false) : new List<Statement>() });
+                        }
+                        if (join == null)
+                            return output;
+                        block = join;
+                        continue;
+                    }
             }
         }
         return output;
@@ -559,30 +559,30 @@ public sealed partial class PackageProgramLifter
                     branch.Then.Add(Leaving(Go(block.Then)));
                     break;
                 case Exit.Branch:
-                {
-                    var choice = new Branch { Test = block.TestText ?? "false" };
-                    choice.Then.Add(Leaving(Go(block.Then)));
-                    choice.Else.Add(Leaving(block.Else >= 0 ? Go(block.Else) : "return;"));
-                    branch.Then.Add(choice);
-                    break;
-                }
-                case Exit.Switch:
-                {
-                    Branch? first = null, last = null;
-                    foreach (var (target, cases) in block.Cases)
                     {
-                        var arm = new Branch { Test = string.Join(" || ", cases.Select(k => "(" + Wrap(block.TestText ?? "0") + " == " + k.ToString(CultureInfo.InvariantCulture) + ")")) };
-                        arm.Then.Add(Leaving(Go(target)));
-                        if (first == null)
-                            first = arm;
-                        else
-                            last!.Else.Add(arm);
-                        last = arm;
+                        var choice = new Branch { Test = block.TestText ?? "false" };
+                        choice.Then.Add(Leaving(Go(block.Then)));
+                        choice.Else.Add(Leaving(block.Else >= 0 ? Go(block.Else) : "return;"));
+                        branch.Then.Add(choice);
+                        break;
                     }
-                    if (first != null)
-                        branch.Then.Add(first);
-                    break;
-                }
+                case Exit.Switch:
+                    {
+                        Branch? first = null, last = null;
+                        foreach (var (target, cases) in block.Cases)
+                        {
+                            var arm = new Branch { Test = string.Join(" || ", cases.Select(k => "(" + Wrap(block.TestText ?? "0") + " == " + k.ToString(CultureInfo.InvariantCulture) + ")")) };
+                            arm.Then.Add(Leaving(Go(target)));
+                            if (first == null)
+                                first = arm;
+                            else
+                                last!.Else.Add(arm);
+                            last = arm;
+                        }
+                        if (first != null)
+                            branch.Then.Add(first);
+                        break;
+                    }
                 case Exit.Fail:
                     branch.Then.Add(new Line("// " + (block.Problem ?? "this step does not read")));
                     branch.Then.Add(new Leave("return"));

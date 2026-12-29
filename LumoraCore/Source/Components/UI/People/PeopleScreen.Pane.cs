@@ -117,9 +117,18 @@ public sealed partial class PeopleScreen
         {
             return new ProfileInfo
             {
-                Id = friend.UserId, Username = friend.Username, NameColor = friend.NameColor, AvatarHash = friend.AvatarHash,
-                AnimatedPictures = friend.AnimatedPictures, StatusText = friend.StatusText, AccountKind = friend.AccountKind, Pinned = friend.Pinned, Note = friend.Note,
-                Presence = friend.Presence, StatusMode = friend.Presence?.Mode ?? StatusModes.Offline, Relation = SocialRelations.Friend,
+                Id = friend.UserId,
+                Username = friend.Username,
+                NameColor = friend.NameColor,
+                AvatarHash = friend.AvatarHash,
+                AnimatedPictures = friend.AnimatedPictures,
+                StatusText = friend.StatusText,
+                AccountKind = friend.AccountKind,
+                Pinned = friend.Pinned,
+                Note = friend.Note,
+                Presence = friend.Presence,
+                StatusMode = friend.Presence?.Mode ?? StatusModes.Offline,
+                Relation = SocialRelations.Friend,
             };
         }
         var request = RequestWith(_personId);

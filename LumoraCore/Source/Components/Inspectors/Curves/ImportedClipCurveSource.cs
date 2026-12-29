@@ -276,13 +276,13 @@ public sealed class ImportedClipCurveSource : ICurveSource
                     x = Space(_entry.Kind, vectors.Sample(time))[System.Math.Clamp(channel, 0, 2)];
                     break;
                 case UnityAnimationClip.RotationCurve rotations:
-                {
-                    var e = Ours(rotations.Sample(time)).ToEuler();
-                    x = (channel == 0 ? e.x : channel == 1 ? e.y : e.z) * RadToDeg;
-                    if (float.IsFinite(carry))
-                        x += 360f * MathF.Round((carry - x) / 360f);
-                    break;
-                }
+                    {
+                        var e = Ours(rotations.Sample(time)).ToEuler();
+                        x = (channel == 0 ? e.x : channel == 1 ? e.y : e.z) * RadToDeg;
+                        if (float.IsFinite(carry))
+                            x += 360f * MathF.Round((carry - x) / 360f);
+                        break;
+                    }
             }
             carry = x;
             return x;

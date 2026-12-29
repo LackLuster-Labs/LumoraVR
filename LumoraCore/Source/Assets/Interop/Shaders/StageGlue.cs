@@ -601,23 +601,23 @@ internal sealed class StageGlue
                     value = GodotShaderWriter.Zero(need.Type);
                     break;
                 default:
-                {
-                    var source = vertexOutputs.FirstOrDefault(o => o.Key == need.Key);
-                    if (source.Text == null)
                     {
-                        _result.Notes.Add("the fragment stage reads a value the vertex stage never writes");
-                        value = GodotShaderWriter.Zero(need.Type);
+                        var source = vertexOutputs.FirstOrDefault(o => o.Key == need.Key);
+                        if (source.Text == null)
+                        {
+                            _result.Notes.Add("the fragment stage reads a value the vertex stage never writes");
+                            value = GodotShaderWriter.Zero(need.Type);
+                            break;
+                        }
+                        var vname = VaryingName(need.Key);
+                        if (written.Add(vname))
+                        {
+                            varyings.Add("varying " + VaryingType(source.Type) + " " + vname + ";");
+                            vertBody.Append('\t').Append(vname).Append(" = ").Append(source.Text).Append(";\n");
+                        }
+                        value = _w.Convert(vname, null, source.Type, need.Type);
                         break;
                     }
-                    var vname = VaryingName(need.Key);
-                    if (written.Add(vname))
-                    {
-                        varyings.Add("varying " + VaryingType(source.Type) + " " + vname + ";");
-                        vertBody.Append('\t').Append(vname).Append(" = ").Append(source.Text).Append(";\n");
-                    }
-                    value = _w.Convert(vname, null, source.Type, need.Type);
-                    break;
-                }
             }
             fragBody.Append('\t').Append(need.Target).Append(" = ").Append(value).Append(";\n");
         }
@@ -961,12 +961,12 @@ internal sealed class StageGlue
                             : _w.Convert(viewWorld, null, V3, f.Type);
                         break;
                     case "screenPos":
-                    {
-                        var clip = Local("lm_screen_clip");
-                        fragBody.Append("\tvec4 ").Append(clip).Append(" = PROJECTION_MATRIX * vec4(VERTEX, 1.0);\n");
-                        value = _w.Convert("vec4(SCREEN_UV * " + clip + ".w, " + clip + ".zw)", null, V4, f.Type);
-                        break;
-                    }
+                        {
+                            var clip = Local("lm_screen_clip");
+                            fragBody.Append("\tvec4 ").Append(clip).Append(" = PROJECTION_MATRIX * vec4(VERTEX, 1.0);\n");
+                            value = _w.Convert("vec4(SCREEN_UV * " + clip + ".w, " + clip + ".zw)", null, V4, f.Type);
+                            break;
+                        }
                     default:
                         if (vertOut != null && f.Type.IsNumeric)
                         {

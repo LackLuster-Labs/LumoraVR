@@ -2067,172 +2067,172 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         switch (argument)
         {
             case "askedit":
-            {
-                var world = World;
-                var person = SessionEditConsent.PersonOf(Selected.Target, world?.LocalUser);
-                if (world != null && person != null)
-                    SessionEditConsent.Ask(world, person);
-                return;
-            }
-            case "rootup":
-            {
-                var root = Root.Target;
-                if (root == null || root.IsRootSlot || root.Parent == null) return;
-                Root.Target = root.Parent;
-                break;
-            }
-            case "rootobject":
-            {
-                // straight to the object the selection is part of, the one the selection line names. pressed there it
-                // steps out to the object around it (issue 359) - xlinka
-                var start = Selected.Target is { IsDestroyed: false } picked ? picked : Root.Target;
-                var target = ObjectRootOf(start);
-                if (target != null && ReferenceEquals(target, Root.Target) && ReferenceEquals(target, Selected.Target))
-                    target = ObjectRootOf(target.Parent);
-                if (target == null || target.IsRootSlot || IsHiddenFromTree(target) || !Looks(target, actor))
-                    return;
-                Root.Target = target;
-                Selected.Target = target;
-                break;
-            }
-            case "focus":
-            {
-                // selected slot becomes this tab's hierarchy root, like a new tab without the tab. ↑ Up walks back out
-                var selected = Selected.Target;
-                if (selected == null || selected.IsDestroyed || ReferenceEquals(selected, Root.Target)
-                    || RefuseProtected(selected, "focus"))
-                    return;
-                Root.Target = selected;
-                break;
-            }
-            case "addchild":
-            {
-                var selected = Selected.Target;
-                if (selected == null) return;
-                var child = selected.AddSlot("Slot");
-                RecordUndo(SlotExistenceUndoBatch.Created(World, new[] { child }, UndoLocale.AddChild));
-                if (!IsExpanded(ExpandedSlots, selected.ReferenceID.RawValue))
-                    ExpandedSlots.Add(selected.ReferenceID.RawValue);
-                Selected.Target = child;
-                break;
-            }
-            case "insertparent":
-            {
-                InsertParentAboveSelected();
-                break;
-            }
-            case "pivot":
-            {
-                CreatePivotAboveSelected();
-                break;
-            }
-            case "duplicate":
-            {
-                var selected = Selected.Target;
-                if (selected == null || selected == Root.Target || selected.IsRootSlot) return;
-                if (Security.ItemSeals.RefusesHere(selected, Security.SealRule.SaveCopy)) return;
-                // the copy is its maker's own, and an own object saves freely
-                if (PublishedWorldCopies.RefusesObject(selected, _actionActor ?? World?.LocalUser, out var copyRefusal))
                 {
-                    Interaction.ToolNotice.Say(World, PublishedWorldCopies.RefusedShort.Resolve(), copyRefusal ?? string.Empty);
+                    var world = World;
+                    var person = SessionEditConsent.PersonOf(Selected.Target, world?.LocalUser);
+                    if (world != null && person != null)
+                        SessionEditConsent.Ask(world, person);
                     return;
                 }
-                var copy = selected.Duplicate();
-                if (copy == null) return;
-                RecordUndo(SlotExistenceUndoBatch.Created(World, new[] { copy }, UndoLocale.Duplicate));
-                Selected.Target = copy;
-                break;
-            }
+            case "rootup":
+                {
+                    var root = Root.Target;
+                    if (root == null || root.IsRootSlot || root.Parent == null) return;
+                    Root.Target = root.Parent;
+                    break;
+                }
+            case "rootobject":
+                {
+                    // straight to the object the selection is part of, the one the selection line names. pressed there it
+                    // steps out to the object around it (issue 359) - xlinka
+                    var start = Selected.Target is { IsDestroyed: false } picked ? picked : Root.Target;
+                    var target = ObjectRootOf(start);
+                    if (target != null && ReferenceEquals(target, Root.Target) && ReferenceEquals(target, Selected.Target))
+                        target = ObjectRootOf(target.Parent);
+                    if (target == null || target.IsRootSlot || IsHiddenFromTree(target) || !Looks(target, actor))
+                        return;
+                    Root.Target = target;
+                    Selected.Target = target;
+                    break;
+                }
+            case "focus":
+                {
+                    // selected slot becomes this tab's hierarchy root, like a new tab without the tab. ↑ Up walks back out
+                    var selected = Selected.Target;
+                    if (selected == null || selected.IsDestroyed || ReferenceEquals(selected, Root.Target)
+                        || RefuseProtected(selected, "focus"))
+                        return;
+                    Root.Target = selected;
+                    break;
+                }
+            case "addchild":
+                {
+                    var selected = Selected.Target;
+                    if (selected == null) return;
+                    var child = selected.AddSlot("Slot");
+                    RecordUndo(SlotExistenceUndoBatch.Created(World, new[] { child }, UndoLocale.AddChild));
+                    if (!IsExpanded(ExpandedSlots, selected.ReferenceID.RawValue))
+                        ExpandedSlots.Add(selected.ReferenceID.RawValue);
+                    Selected.Target = child;
+                    break;
+                }
+            case "insertparent":
+                {
+                    InsertParentAboveSelected();
+                    break;
+                }
+            case "pivot":
+                {
+                    CreatePivotAboveSelected();
+                    break;
+                }
+            case "duplicate":
+                {
+                    var selected = Selected.Target;
+                    if (selected == null || selected == Root.Target || selected.IsRootSlot) return;
+                    if (Security.ItemSeals.RefusesHere(selected, Security.SealRule.SaveCopy)) return;
+                    // the copy is its maker's own, and an own object saves freely
+                    if (PublishedWorldCopies.RefusesObject(selected, _actionActor ?? World?.LocalUser, out var copyRefusal))
+                    {
+                        Interaction.ToolNotice.Say(World, PublishedWorldCopies.RefusedShort.Resolve(), copyRefusal ?? string.Empty);
+                        return;
+                    }
+                    var copy = selected.Duplicate();
+                    if (copy == null) return;
+                    RecordUndo(SlotExistenceUndoBatch.Created(World, new[] { copy }, UndoLocale.Duplicate));
+                    Selected.Target = copy;
+                    break;
+                }
             case "destroy":
             case "destroyassets":
                 // only ever through the confirm, which names its slot, destroy:<id>
                 return;
             case "expandall":
             case "collapseall":
-            {
-                var selected = Selected.Target;
-                if (selected == null || selected.IsDestroyed) return;
-                SetComponentsExpanded(selected, argument == "expandall");
-                _componentsDirty = true;
-                RunApplyChangesSafe();
-                return;
-            }
+                {
+                    var selected = Selected.Target;
+                    if (selected == null || selected.IsDestroyed) return;
+                    SetComponentsExpanded(selected, argument == "expandall");
+                    _componentsDirty = true;
+                    RunApplyChangesSafe();
+                    return;
+                }
             case "resetpos":
-            {
-                // editors watch the field and refresh in place, no rebuild
-                var selected = Selected.Target;
-                if (selected == null || selected.IsRootSlot) return;
-                var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.ResetPosition);
-                selected.LocalPosition.Value = float3.Zero;
-                RecordUndo(undo?.Commit());
-                return;
-            }
+                {
+                    // editors watch the field and refresh in place, no rebuild
+                    var selected = Selected.Target;
+                    if (selected == null || selected.IsRootSlot) return;
+                    var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.ResetPosition);
+                    selected.LocalPosition.Value = float3.Zero;
+                    RecordUndo(undo?.Commit());
+                    return;
+                }
             case "resetrot":
-            {
-                var selected = Selected.Target;
-                if (selected == null || selected.IsRootSlot) return;
-                var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.ResetRotation);
-                selected.LocalRotation.Value = floatQ.Identity;
-                RecordUndo(undo?.Commit());
-                return;
-            }
+                {
+                    var selected = Selected.Target;
+                    if (selected == null || selected.IsRootSlot) return;
+                    var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.ResetRotation);
+                    selected.LocalRotation.Value = floatQ.Identity;
+                    RecordUndo(undo?.Commit());
+                    return;
+                }
             case "resetscale":
-            {
-                var selected = Selected.Target;
-                if (selected == null || selected.IsRootSlot) return;
-                var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.ResetScale);
-                selected.LocalScale.Value = float3.One;
-                RecordUndo(undo?.Commit());
-                return;
-            }
+                {
+                    var selected = Selected.Target;
+                    if (selected == null || selected.IsRootSlot) return;
+                    var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.ResetScale);
+                    selected.LocalScale.Value = float3.One;
+                    RecordUndo(undo?.Commit());
+                    return;
+                }
             case "resetall":
-            {
-                var selected = Selected.Target;
-                if (selected == null || selected.IsRootSlot) return;
-                var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.ResetTransform);
-                selected.LocalPosition.Value = float3.Zero;
-                selected.LocalRotation.Value = floatQ.Identity;
-                selected.LocalScale.Value = float3.One;
-                RecordUndo(undo?.Commit());
-                return;
-            }
+                {
+                    var selected = Selected.Target;
+                    if (selected == null || selected.IsRootSlot) return;
+                    var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.ResetTransform);
+                    selected.LocalPosition.Value = float3.Zero;
+                    selected.LocalRotation.Value = floatQ.Identity;
+                    selected.LocalScale.Value = float3.One;
+                    RecordUndo(undo?.Commit());
+                    return;
+                }
             case "jumpto":
-            {
-                JumpToSelected();
-                return;
-            }
+                {
+                    JumpToSelected();
+                    return;
+                }
             case "bringto":
-            {
-                var selected = Selected.Target;
-                var head = World?.LocalUser?.Root?.HeadSlot;
-                if (selected == null || selected.IsRootSlot || head == null) return;
-                var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.BringTo);
-                var forward = head.GlobalRotation * float3.Backward; // view forward is -Z
-                selected.GlobalPosition = head.GlobalPosition + forward * 0.6f;
-                RecordUndo(undo?.Commit());
-                return;
-            }
+                {
+                    var selected = Selected.Target;
+                    var head = World?.LocalUser?.Root?.HeadSlot;
+                    if (selected == null || selected.IsRootSlot || head == null) return;
+                    var undo = SlotTransformUndoBatch.Begin(selected, UndoLocale.BringTo);
+                    var forward = head.GlobalRotation * float3.Backward; // view forward is -Z
+                    selected.GlobalPosition = head.GlobalPosition + forward * 0.6f;
+                    RecordUndo(undo?.Commit());
+                    return;
+                }
             case "parentuser":
-            {
-                ReparentSelected(World?.LocalUser?.Root?.Slot, InspectorLocale.UndoParentUser);
-                break;
-            }
+                {
+                    ReparentSelected(World?.LocalUser?.Root?.Slot, InspectorLocale.UndoParentUser);
+                    break;
+                }
             case "parentroot":
-            {
-                ReparentSelected(World?.RootSlot, InspectorLocale.UndoParentRoot);
-                break;
-            }
+                {
+                    ReparentSelected(World?.RootSlot, InspectorLocale.UndoParentRoot);
+                    break;
+                }
             case "attach":
-            {
-                var selected = Selected.Target;
-                if (selected == null) return;
-                var existing = _selector.Target;
-                if (existing != null && !existing.IsDestroyed)
-                    existing.TargetSlot.Target = selected;
-                else
-                    _selector.Target = ComponentSelectorPanel.Spawn(this, selected, _selectorCategory);
-                return;
-            }
+                {
+                    var selected = Selected.Target;
+                    if (selected == null) return;
+                    var existing = _selector.Target;
+                    if (existing != null && !existing.IsDestroyed)
+                        existing.TargetSlot.Target = selected;
+                    else
+                        _selector.Target = ComponentSelectorPanel.Spawn(this, selected, _selectorCategory);
+                    return;
+                }
         }
         // no hierarchy flag, every structural edit above like add child, duplicate, destroy, reparent, insert parent
         // and pivot reaches the tree as a child add/remove on the row

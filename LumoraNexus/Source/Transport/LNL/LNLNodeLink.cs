@@ -136,22 +136,22 @@ internal sealed class LNLNodeLink : IDisposable
                 LNT.LNTNodeCalls.Ring(fields, from.Address);
                 return;
             case LNLNodeWire.Registered when LNLNodeWire.SameSession(fields, 1, _sessionId):
-            {
-                Interlocked.Exchange(ref leg.AnsweredTicks, DateTime.UtcNow.Ticks);
-                long sentAt = Interlocked.Exchange(ref leg.RegisterSent, 0);
-                // kept apart from the rankings ping table, a refresh response includes the nodes work
-                if (sentAt != 0)
-                    leg.Rtt = (Stopwatch.GetTimestamp() - sentAt) * 1000.0 / Stopwatch.Frequency;
-                if (leg.Registered)
+                {
+                    Interlocked.Exchange(ref leg.AnsweredTicks, DateTime.UtcNow.Ticks);
+                    long sentAt = Interlocked.Exchange(ref leg.RegisterSent, 0);
+                    // kept apart from the rankings ping table, a refresh response includes the nodes work
+                    if (sentAt != 0)
+                        leg.Rtt = (Stopwatch.GetTimestamp() - sentAt) * 1000.0 / Stopwatch.Frequency;
+                    if (leg.Registered)
+                        return;
+                    leg.Registered = true;
+                    bool relays = fields.Length > 3 && fields[3] == "1";
+                    string seenAs = fields.Length > 4 ? fields[4] : "?";
+                    LumoraLogger.Log($"[lnl] Session {_sessionId} registered on node {node.Name} ({leg.EndPoint}){(leg.V6 ? " over IPv6" : "")}, seen as {seenAs}, {(relays ? "punch and relay" : "punch only")}");
+                    leg.Uri = LNLNodeWire.BuildUri(leg.V6 ? node.Address6 : node.Address, node.Port, _sessionId);
+                    PublishUris();
                     return;
-                leg.Registered = true;
-                bool relays = fields.Length > 3 && fields[3] == "1";
-                string seenAs = fields.Length > 4 ? fields[4] : "?";
-                LumoraLogger.Log($"[lnl] Session {_sessionId} registered on node {node.Name} ({leg.EndPoint}){(leg.V6 ? " over IPv6" : "")}, seen as {seenAs}, {(relays ? "punch and relay" : "punch only")}");
-                leg.Uri = LNLNodeWire.BuildUri(leg.V6 ? node.Address6 : node.Address, node.Port, _sessionId);
-                PublishUris();
-                return;
-            }
+                }
             // refusals on the IPv6 leg only end that leg, the session keeps IPv4
             case LNLNodeWire.Taken or LNLNodeWire.Busy or LNLNodeWire.Closing or LNLNodeWire.Error when leg.V6:
                 if (tag != LNLNodeWire.Closing)

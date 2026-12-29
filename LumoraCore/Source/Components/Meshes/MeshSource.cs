@@ -97,16 +97,16 @@ public static class MeshSource
         switch (owner)
         {
             case DeformableMesh deformable:
-            {
-                var mesh = MeshOf(candidate);
-                for (int depth = 0; mesh != null && depth < 16; depth++)
                 {
-                    if (ReferenceEquals(mesh, deformable))
-                        return "Inspector.Mesh.Refused.Itself".AsLocale("a mesh cannot be built from itself");
-                    mesh = mesh is DeformableMesh next ? MeshOf(next.Mesh.Target) : null;
+                    var mesh = MeshOf(candidate);
+                    for (int depth = 0; mesh != null && depth < 16; depth++)
+                    {
+                        if (ReferenceEquals(mesh, deformable))
+                            return "Inspector.Mesh.Refused.Itself".AsLocale("a mesh cannot be built from itself");
+                        mesh = mesh is DeformableMesh next ? MeshOf(next.Mesh.Target) : null;
+                    }
+                    return null;
                 }
-                return null;
-            }
             case SquishyBody body:
                 return body.IsOwnOutput(candidate) ? "Inspector.Mesh.Refused.OwnOutput".AsLocale("that is this body's own output") : (LocaleText?)null;
         }

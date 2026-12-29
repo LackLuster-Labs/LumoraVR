@@ -230,12 +230,12 @@ internal sealed class UnityWorldBuild
                 AddLight(node, d, slot);
                 break;
             case UnityWorldObjects.ReflectionProbeClass:
-            {
-                var probe = UnityWorldObjects.AddProbe(d, slot, _stats);
-                if (Lightmaps?.ProbeCubemaps.TryGetValue(d.FileId, out var picture) == true)
-                    UnityWorldObjects.ShowBaked(probe, picture);
-                break;
-            }
+                {
+                    var probe = UnityWorldObjects.AddProbe(d, slot, _stats);
+                    if (Lightmaps?.ProbeCubemaps.TryGetValue(d.FileId, out var picture) == true)
+                        UnityWorldObjects.ShowBaked(probe, picture);
+                    break;
+                }
             case UnityWorldObjects.BoxColliderClass:
             case UnityWorldObjects.SphereColliderClass:
             case UnityWorldObjects.CapsuleColliderClass:
@@ -439,31 +439,31 @@ internal sealed class UnityWorldBuild
         switch ((int)added.MeshFileId)
         {
             case 10202:
-            {
-                var box = slot.AttachComponent<BoxMesh>();
-                box.Size.Value = float3.One;
-                return box;
-            }
+                {
+                    var box = slot.AttachComponent<BoxMesh>();
+                    box.Size.Value = float3.One;
+                    return box;
+                }
             case 10207:
-            {
-                var sphere = slot.AttachComponent<SphereMesh>();
-                sphere.Radius.Value = 0.5f;
-                return sphere;
-            }
+                {
+                    var sphere = slot.AttachComponent<SphereMesh>();
+                    sphere.Radius.Value = 0.5f;
+                    return sphere;
+                }
             case 10206:
-            {
-                var cylinder = slot.AttachComponent<CylinderMesh>();
-                cylinder.Radius.Value = 0.5f;
-                cylinder.Height.Value = 2f;
-                return cylinder;
-            }
+                {
+                    var cylinder = slot.AttachComponent<CylinderMesh>();
+                    cylinder.Radius.Value = 0.5f;
+                    cylinder.Height.Value = 2f;
+                    return cylinder;
+                }
             case 10208:
-            {
-                var capsule = slot.AttachComponent<CapsuleMesh>();
-                capsule.Radius.Value = 0.5f;
-                capsule.Height.Value = 2f;
-                return capsule;
-            }
+                {
+                    var capsule = slot.AttachComponent<CapsuleMesh>();
+                    capsule.Radius.Value = 0.5f;
+                    capsule.Height.Value = 2f;
+                    return capsule;
+                }
             default:
                 return null;
         }

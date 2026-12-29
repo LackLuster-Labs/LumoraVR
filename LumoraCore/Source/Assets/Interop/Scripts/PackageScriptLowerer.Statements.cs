@@ -229,20 +229,20 @@ public sealed partial class PackageScriptLowerer
                 }
                 return;
             case PackageScriptStatementKind.If:
-            {
-                _report.Statements++;
-                _report.StatementsReal++;
-                var condition = Condition(s.Expression!, c);
-                var branch = new LoomNodeStatement { Keyword = "if", Call = KeywordCall("if", ("condition", condition)), Main = new LoomBlock() };
-                c.Emit(branch);
-                Inside(c, branch.Main, () => Branch(s.Then!, c, atTurnEnd));
-                if (s.Else != null)
                 {
-                    branch.Else = new LoomBlock();
-                    Inside(c, branch.Else, () => Branch(s.Else, c, atTurnEnd));
+                    _report.Statements++;
+                    _report.StatementsReal++;
+                    var condition = Condition(s.Expression!, c);
+                    var branch = new LoomNodeStatement { Keyword = "if", Call = KeywordCall("if", ("condition", condition)), Main = new LoomBlock() };
+                    c.Emit(branch);
+                    Inside(c, branch.Main, () => Branch(s.Then!, c, atTurnEnd));
+                    if (s.Else != null)
+                    {
+                        branch.Else = new LoomBlock();
+                        Inside(c, branch.Else, () => Branch(s.Else, c, atTurnEnd));
+                    }
+                    return;
                 }
-                return;
-            }
             case PackageScriptStatementKind.Return:
                 Counted(s, c, () =>
                 {
@@ -257,21 +257,21 @@ public sealed partial class PackageScriptLowerer
                 });
                 return;
             case PackageScriptStatementKind.Break:
-            {
-                var target = c.Breakables.Count > 0 ? c.Breakables[^1] : throw Fail(s.Line, "break outside a loop");
-                if (target.BreakFlag != null)
-                    c.Emit(Write(target.BreakFlag, Lit(true)));
-                return;
-            }
-            case PackageScriptStatementKind.Continue:
-            {
-                var loop = c.InnermostLoop() ?? throw Fail(s.Line, "continue outside a loop");
-                if (atTurnEnd && ReferenceEquals(loop, c.Breakables[^1]))
+                {
+                    var target = c.Breakables.Count > 0 ? c.Breakables[^1] : throw Fail(s.Line, "break outside a loop");
+                    if (target.BreakFlag != null)
+                        c.Emit(Write(target.BreakFlag, Lit(true)));
                     return;
-                loop.ContinueFlag ??= ContinueFlag(loop);
-                c.Emit(Write(loop.ContinueFlag, Lit(true)));
-                return;
-            }
+                }
+            case PackageScriptStatementKind.Continue:
+                {
+                    var loop = c.InnermostLoop() ?? throw Fail(s.Line, "continue outside a loop");
+                    if (atTurnEnd && ReferenceEquals(loop, c.Breakables[^1]))
+                        return;
+                    loop.ContinueFlag ??= ContinueFlag(loop);
+                    c.Emit(Write(loop.ContinueFlag, Lit(true)));
+                    return;
+                }
             case PackageScriptStatementKind.For:
                 ForLoop(s, c);
                 return;

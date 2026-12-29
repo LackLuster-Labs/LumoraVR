@@ -234,28 +234,28 @@ internal sealed class UnityTerrainData
         switch (node)
         {
             case UnityBlob { ElementSize: 2 } blob when blob.Count >= count:
-            {
-                heights = new short[count];
-                var bytes = blob.Bytes;
-                for (int i = 0; i < count; i++)
-                    heights[i] = BinaryPrimitives.ReadInt16LittleEndian(bytes[(i * 2)..]);
-                return true;
-            }
+                {
+                    heights = new short[count];
+                    var bytes = blob.Bytes;
+                    for (int i = 0; i < count; i++)
+                        heights[i] = BinaryPrimitives.ReadInt16LittleEndian(bytes[(i * 2)..]);
+                    return true;
+                }
             case UnitySeq seq when seq.Items.Count >= count:
-            {
-                heights = new short[count];
-                for (int i = 0; i < count; i++)
-                    heights[i] = short.TryParse(seq.Items[i].Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var h) ? h : (short)0;
-                return true;
-            }
+                {
+                    heights = new short[count];
+                    for (int i = 0; i < count; i++)
+                        heights[i] = short.TryParse(seq.Items[i].Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var h) ? h : (short)0;
+                    return true;
+                }
             case UnityScalar text when text.Value.Length >= count * 4:
-            {
-                var bytes = Convert.FromHexString(text.Value);
-                heights = new short[count];
-                for (int i = 0; i < count; i++)
-                    heights[i] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i * 2));
-                return true;
-            }
+                {
+                    var bytes = Convert.FromHexString(text.Value);
+                    heights = new short[count];
+                    for (int i = 0; i < count; i++)
+                        heights[i] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i * 2));
+                    return true;
+                }
             default:
                 return false;
         }

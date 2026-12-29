@@ -120,48 +120,48 @@ public sealed partial class PackageScriptLowerer
                 return new Val(Port(Node("ComponentSlot", "component", ("component", Node("FindComponent", "slot,string,bool", ("slot", holder), ("type", Lit(component)),
                     ("children", Lit(true))))), "slot"), wanted);
             case "GetComponentInParent":
-            {
-                var slotType = PackageScriptType.OfApi(_api.Find("UnityEngine.Transform")!);
-                var at = c.Declare("lookup_at", slotType, line);
-                c.Emit(Write(at.Alias!, holder));
-                var atName = new LoomNameExpression { Name = at.Alias! };
-                var test = Node("And", "bool,bool", ("a", Node("Not", "bool", ("value", Port(Node("IsNull", "slot", ("value", atName)), "null")))),
-                    ("b", Node("Not", "bool", ("value", Has(atName)))));
-                var loop = new LoomNodeStatement { Keyword = "while", Call = KeywordCall("while", ("condition", test)), Main = new LoomBlock() };
-                loop.Main.Statements.Add(Write(at.Alias!, Node("ParentSlot", "slot", ("slot", atName))));
-                c.Emit(loop);
-                return new Val(atName, wanted);
-            }
+                {
+                    var slotType = PackageScriptType.OfApi(_api.Find("UnityEngine.Transform")!);
+                    var at = c.Declare("lookup_at", slotType, line);
+                    c.Emit(Write(at.Alias!, holder));
+                    var atName = new LoomNameExpression { Name = at.Alias! };
+                    var test = Node("And", "bool,bool", ("a", Node("Not", "bool", ("value", Port(Node("IsNull", "slot", ("value", atName)), "null")))),
+                        ("b", Node("Not", "bool", ("value", Has(atName)))));
+                    var loop = new LoomNodeStatement { Keyword = "while", Call = KeywordCall("while", ("condition", test)), Main = new LoomBlock() };
+                    loop.Main.Statements.Add(Write(at.Alias!, Node("ParentSlot", "slot", ("slot", atName))));
+                    c.Emit(loop);
+                    return new Val(atName, wanted);
+                }
             case "GetComponentsInChildren":
-            {
-                var found = Hoist(Node("NewList", "slot"), "list", c, "lookup_found");
-                var todo = Hoist(Node("NewList", "slot"), "list", c, "lookup_todo");
-                var index = c.Declare("lookup_index", PackageScriptType.Int, line);
-                var indexName = new LoomNameExpression { Name = index.Alias! };
-                c.Emit(new LoomNodeStatement { Call = Node("ListAdd", "slot", ("list", todo), ("item", holder)) });
-                c.Emit(Write(index.Alias!, Lit(0)));
-                var loop = new LoomNodeStatement
                 {
-                    Keyword = "while",
-                    Call = KeywordCall("while", ("condition", Node("LessThan", "int,int", ("a", indexName), ("b", Node("ListCount", "slot", ("list", todo)))))),
-                    Main = new LoomBlock(),
-                };
-                var at = Node("ListGetAt", "slot", ("list", todo), ("index", indexName));
-                loop.Main.Statements.Add(new LoomNodeStatement
-                {
-                    Keyword = "if",
-                    Call = KeywordCall("if", ("condition", Has(at))),
-                    Main = Block(new LoomNodeStatement { Call = Node("ListAdd", "slot", ("list", found), ("item", at)) }),
-                });
-                var alias = Temp("child");
-                var each = new LoomNodeStatement { Keyword = "foreach", Call = KeywordCall("foreach", ("list", Node("ListChildren", "slot", ("slot", at)))), Alias = alias, Main = new LoomBlock() };
-                each.Call.Signature = "slot";
-                each.Main.Statements.Add(new LoomNodeStatement { Call = Node("ListAdd", "slot", ("list", todo), ("item", Port(new LoomNameExpression { Name = alias }, "item"))) });
-                loop.Main.Statements.Add(each);
-                loop.Main.Statements.Add(new LoomAssignStatement { Name = index.Alias!, Kind = LoomAssignKind.Increment });
-                c.Emit(loop);
-                return new Val(found, PackageScriptType.ArrayOf(wanted));
-            }
+                    var found = Hoist(Node("NewList", "slot"), "list", c, "lookup_found");
+                    var todo = Hoist(Node("NewList", "slot"), "list", c, "lookup_todo");
+                    var index = c.Declare("lookup_index", PackageScriptType.Int, line);
+                    var indexName = new LoomNameExpression { Name = index.Alias! };
+                    c.Emit(new LoomNodeStatement { Call = Node("ListAdd", "slot", ("list", todo), ("item", holder)) });
+                    c.Emit(Write(index.Alias!, Lit(0)));
+                    var loop = new LoomNodeStatement
+                    {
+                        Keyword = "while",
+                        Call = KeywordCall("while", ("condition", Node("LessThan", "int,int", ("a", indexName), ("b", Node("ListCount", "slot", ("list", todo)))))),
+                        Main = new LoomBlock(),
+                    };
+                    var at = Node("ListGetAt", "slot", ("list", todo), ("index", indexName));
+                    loop.Main.Statements.Add(new LoomNodeStatement
+                    {
+                        Keyword = "if",
+                        Call = KeywordCall("if", ("condition", Has(at))),
+                        Main = Block(new LoomNodeStatement { Call = Node("ListAdd", "slot", ("list", found), ("item", at)) }),
+                    });
+                    var alias = Temp("child");
+                    var each = new LoomNodeStatement { Keyword = "foreach", Call = KeywordCall("foreach", ("list", Node("ListChildren", "slot", ("slot", at)))), Alias = alias, Main = new LoomBlock() };
+                    each.Call.Signature = "slot";
+                    each.Main.Statements.Add(new LoomNodeStatement { Call = Node("ListAdd", "slot", ("list", todo), ("item", Port(new LoomNameExpression { Name = alias }, "item"))) });
+                    loop.Main.Statements.Add(each);
+                    loop.Main.Statements.Add(new LoomAssignStatement { Name = index.Alias!, Kind = LoomAssignKind.Increment });
+                    c.Emit(loop);
+                    return new Val(found, PackageScriptType.ArrayOf(wanted));
+                }
         }
         _report.Calls--;
         _report.CallsReal--;

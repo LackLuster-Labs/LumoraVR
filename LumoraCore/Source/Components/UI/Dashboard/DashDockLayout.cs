@@ -90,7 +90,11 @@ internal sealed class DashDockLayout
         }
         return new DashDockLayout
         {
-            Bounds = bounds, Plates = plates, SeparatorCenters = separators.ToArray(), Scale = scale, Vertical = vertical,
+            Bounds = bounds,
+            Plates = plates,
+            SeparatorCenters = separators.ToArray(),
+            Scale = scale,
+            Vertical = vertical,
         };
     }
 

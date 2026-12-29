@@ -390,7 +390,8 @@ public sealed partial class InventoryScreen
 
     private IAssetProvider<TextureAsset>? IncomingThumbnail(InventoryShareRequest request)
         => ThumbnailFor(new InventoryEntry(request.TargetId, request.Name, InventoryEntryKind.Item, request.CreatedAt, 0, 0, request.ItemKind ?? string.Empty,
-            string.Empty, request.ThumbnailHash, Inventory.Root, null) { OwnerId = request.OwnerId });
+            string.Empty, request.ThumbnailHash, Inventory.Root, null)
+        { OwnerId = request.OwnerId });
 
     private void TickIncomingArt(float delta)
     {

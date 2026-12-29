@@ -124,50 +124,50 @@ internal sealed class DBusWriter
                 WriteSignature((string)value);
                 break;
             case 'v':
-            {
-                var variant = (DBusVariant)value;
-                WriteSignature(variant.Signature);
-                Write(variant.Signature, variant.Value);
-                break;
-            }
+                {
+                    var variant = (DBusVariant)value;
+                    WriteSignature(variant.Signature);
+                    Write(variant.Signature, variant.Value);
+                    break;
+                }
             case 'a':
-            {
-                int elementStart = at;
-                SkipType(signature, ref at);
-                string element = signature[elementStart..at];
-                WriteUInt32(0);
-                int lengthAt = Length - 4;
-                Align(AlignmentOf(element[0]));
-                int start = Length;
-                if (element[0] == '{')
                 {
-                    string key = element.Substring(1, 1);
-                    string item = element[2..^1];
-                    foreach (var pair in (IEnumerable<KeyValuePair<string, DBusVariant>>)value)
+                    int elementStart = at;
+                    SkipType(signature, ref at);
+                    string element = signature[elementStart..at];
+                    WriteUInt32(0);
+                    int lengthAt = Length - 4;
+                    Align(AlignmentOf(element[0]));
+                    int start = Length;
+                    if (element[0] == '{')
                     {
-                        Align(8);
-                        Write(key, pair.Key);
-                        Write(item, item == "v" ? pair.Value : pair.Value.Value);
+                        string key = element.Substring(1, 1);
+                        string item = element[2..^1];
+                        foreach (var pair in (IEnumerable<KeyValuePair<string, DBusVariant>>)value)
+                        {
+                            Align(8);
+                            Write(key, pair.Key);
+                            Write(item, item == "v" ? pair.Value : pair.Value.Value);
+                        }
                     }
+                    else
+                    {
+                        foreach (var item in (System.Collections.IEnumerable)value)
+                            Write(element, item);
+                    }
+                    PatchUInt32(lengthAt, (uint)(Length - start));
+                    break;
                 }
-                else
-                {
-                    foreach (var item in (System.Collections.IEnumerable)value)
-                        Write(element, item);
-                }
-                PatchUInt32(lengthAt, (uint)(Length - start));
-                break;
-            }
             case '(':
-            {
-                Align(8);
-                int fields = at;
-                var parts = (object[])value;
-                for (int i = 0; i < parts.Length; i++)
-                    Write(signature, ref fields, parts[i]);
-                at = fields + 1;
-                break;
-            }
+                {
+                    Align(8);
+                    int fields = at;
+                    var parts = (object[])value;
+                    for (int i = 0; i < parts.Length; i++)
+                        Write(signature, ref fields, parts[i]);
+                    at = fields + 1;
+                    break;
+                }
             default:
                 throw new NotSupportedException($"D-Bus type '{code}' is not written here");
         }
@@ -279,54 +279,54 @@ internal sealed class DBusReader
                 return BitConverter.ToDouble(_data, _at - 8);
             case 's':
             case 'o':
-            {
-                int length = (int)ReadUInt32();
-                string text = Encoding.UTF8.GetString(_data, _at, length);
-                _at += length + 1;
-                return text;
-            }
+                {
+                    int length = (int)ReadUInt32();
+                    string text = Encoding.UTF8.GetString(_data, _at, length);
+                    _at += length + 1;
+                    return text;
+                }
             case 'g':
                 return ReadSignature();
             case 'v':
-            {
-                string inner = ReadSignature();
-                return Read(inner);
-            }
-            case 'a':
-            {
-                int elementStart = at;
-                DBusWriter.SkipType(signature, ref at);
-                string element = signature[elementStart..at];
-                int length = (int)ReadUInt32();
-                Align(DBusWriter.AlignmentOf(element[0]));
-                int end = _at + length;
-                if (element[0] == '{')
                 {
-                    string key = element.Substring(1, 1);
-                    string item = element[2..^1];
-                    var map = new Dictionary<object, object>();
-                    while (_at < end)
-                    {
-                        Align(8);
-                        var k = Read(key);
-                        map[k] = Read(item);
-                    }
-                    return map;
+                    string inner = ReadSignature();
+                    return Read(inner);
                 }
-                var list = new List<object>();
-                while (_at < end)
-                    list.Add(Read(element));
-                return list;
-            }
+            case 'a':
+                {
+                    int elementStart = at;
+                    DBusWriter.SkipType(signature, ref at);
+                    string element = signature[elementStart..at];
+                    int length = (int)ReadUInt32();
+                    Align(DBusWriter.AlignmentOf(element[0]));
+                    int end = _at + length;
+                    if (element[0] == '{')
+                    {
+                        string key = element.Substring(1, 1);
+                        string item = element[2..^1];
+                        var map = new Dictionary<object, object>();
+                        while (_at < end)
+                        {
+                            Align(8);
+                            var k = Read(key);
+                            map[k] = Read(item);
+                        }
+                        return map;
+                    }
+                    var list = new List<object>();
+                    while (_at < end)
+                        list.Add(Read(element));
+                    return list;
+                }
             case '(':
-            {
-                Align(8);
-                var parts = new List<object>();
-                while (signature[at] != ')')
-                    parts.Add(Read(signature, ref at));
-                at++;
-                return parts.ToArray();
-            }
+                {
+                    Align(8);
+                    var parts = new List<object>();
+                    while (signature[at] != ')')
+                        parts.Add(Read(signature, ref at));
+                    at++;
+                    return parts.ToArray();
+                }
             default:
                 throw new NotSupportedException($"D-Bus type '{code}' is not read here");
         }

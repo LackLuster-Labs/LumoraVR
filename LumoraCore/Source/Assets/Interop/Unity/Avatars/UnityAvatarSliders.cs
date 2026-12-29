@@ -140,69 +140,69 @@ public static partial class UnityAvatarBuilder
                     Action(action, Band(slider), null, SkinnedMeshRenderer.BlendShapePriorityToggle, 0f, host);
                     return;
                 case "ScaleAction":
-                {
-                    if (Object(data["obj"]) is not { } target)
                     {
-                        Skip("actions on objects not in the package");
-                        return;
-                    }
-                    var rest = target.LocalScale.Value;
-                    float factor = data["scale"]?.Float(1f) ?? 1f;
-                    Curve(target.LocalScale, Ends, new[] { rest, rest * factor }, input, host, Parts);
-                    return;
-                }
-                case "BlendShapeAction":
-                {
-                    var shape = data["blendShape"]?.Text;
-                    if (string.IsNullOrEmpty(shape))
-                        return;
-                    SkinnedMeshRenderer? renderer = null;
-                    if ((data["allRenderers"]?.Int(1) ?? 1) == 0)
-                    {
-                        renderer = Component(data["renderer"])?.GetComponent<SkinnedMeshRenderer>();
-                        if (renderer == null)
+                        if (Object(data["obj"]) is not { } target)
                         {
-                            Skip("shapes on meshes not in the package");
+                            Skip("actions on objects not in the package");
                             return;
                         }
+                        var rest = target.LocalScale.Value;
+                        float factor = data["scale"]?.Float(1f) ?? 1f;
+                        Curve(target.LocalScale, Ends, new[] { rest, rest * factor }, input, host, Parts);
+                        return;
                     }
-                    // from the shape's own weight at 0 to the action's at the top, which is exactly the switch
-                    // driver's amount blend
-                    var driver = host.AttachComponent<BlendShapeSwitchDriver>();
-                    driver.On.Value = true;
-                    driver.Amount.Target = input;
-                    driver.Renderer.Target = renderer!;
-                    driver.Scope.Target = _model;
-                    driver.BlendShape.Value = shape;
-                    driver.Weight.Value = (data["blendShapeValue"]?.Float(100f) ?? 100f) / 100f;
-                    driver.Priority.Value = SkinnedMeshRenderer.BlendShapePriorityToggle;
-                    _carried++;
-                    return;
-                }
+                case "BlendShapeAction":
+                    {
+                        var shape = data["blendShape"]?.Text;
+                        if (string.IsNullOrEmpty(shape))
+                            return;
+                        SkinnedMeshRenderer? renderer = null;
+                        if ((data["allRenderers"]?.Int(1) ?? 1) == 0)
+                        {
+                            renderer = Component(data["renderer"])?.GetComponent<SkinnedMeshRenderer>();
+                            if (renderer == null)
+                            {
+                                Skip("shapes on meshes not in the package");
+                                return;
+                            }
+                        }
+                        // from the shape's own weight at 0 to the action's at the top, which is exactly the switch
+                        // driver's amount blend
+                        var driver = host.AttachComponent<BlendShapeSwitchDriver>();
+                        driver.On.Value = true;
+                        driver.Amount.Target = input;
+                        driver.Renderer.Target = renderer!;
+                        driver.Scope.Target = _model;
+                        driver.BlendShape.Value = shape;
+                        driver.Weight.Value = (data["blendShapeValue"]?.Float(100f) ?? 100f) / 100f;
+                        driver.Priority.Value = SkinnedMeshRenderer.BlendShapePriorityToggle;
+                        _carried++;
+                        return;
+                    }
                 case "MaterialPropertyAction":
                     SliderMaterialProperty(data, input, host);
                     return;
                 case "AnimationClipAction":
-                {
-                    var clip = ActionClip(data["clip"]);
-                    if (clip == null)
                     {
-                        Skip("animation clips not in the package");
+                        var clip = ActionClip(data["clip"]);
+                        if (clip == null)
+                        {
+                            Skip("animation clips not in the package");
+                            return;
+                        }
+                        // sampled along the slider, rest at 0
+                        var samples = new List<(float At, UnityPose Pose)>();
+                        for (int i = 0; i <= SliderSteps; i++)
+                        {
+                            float at = i / (float)SliderSteps;
+                            var pose = new UnityPose();
+                            if (i > 0)
+                                pose.Add(clip, at * clip.Length, play: false);
+                            samples.Add((at, pose));
+                        }
+                        Curves(samples, slider);
                         return;
                     }
-                    // sampled along the slider, rest at 0
-                    var samples = new List<(float At, UnityPose Pose)>();
-                    for (int i = 0; i <= SliderSteps; i++)
-                    {
-                        float at = i / (float)SliderSteps;
-                        var pose = new UnityPose();
-                        if (i > 0)
-                            pose.Add(clip, at * clip.Length, play: false);
-                        samples.Add((at, pose));
-                    }
-                    Curves(samples, slider);
-                    return;
-                }
                 default:
                     Skip(Plain(action.Class));
                     return;
@@ -235,24 +235,24 @@ public static partial class UnityAvatarBuilder
             switch (data["propertyType"]?.Int() ?? 0)
             {
                 case 1:
-                {
-                    var c = data["valueColor"];
-                    channels['r'] = c?["r"]?.Float() ?? 0f;
-                    channels['g'] = c?["g"]?.Float() ?? 0f;
-                    channels['b'] = c?["b"]?.Float() ?? 0f;
-                    channels['a'] = c?["a"]?.Float(1f) ?? 1f;
-                    break;
-                }
+                    {
+                        var c = data["valueColor"];
+                        channels['r'] = c?["r"]?.Float() ?? 0f;
+                        channels['g'] = c?["g"]?.Float() ?? 0f;
+                        channels['b'] = c?["b"]?.Float() ?? 0f;
+                        channels['a'] = c?["a"]?.Float(1f) ?? 1f;
+                        break;
+                    }
                 case 2:
                 case 3:
-                {
-                    var v = data["valueVector"];
-                    channels['x'] = v?["x"]?.Float() ?? 0f;
-                    channels['y'] = v?["y"]?.Float() ?? 0f;
-                    channels['z'] = v?["z"]?.Float() ?? 0f;
-                    channels['w'] = v?["w"]?.Float() ?? 0f;
-                    break;
-                }
+                    {
+                        var v = data["valueVector"];
+                        channels['x'] = v?["x"]?.Float() ?? 0f;
+                        channels['y'] = v?["y"]?.Float() ?? 0f;
+                        channels['z'] = v?["z"]?.Float() ?? 0f;
+                        channels['w'] = v?["w"]?.Float() ?? 0f;
+                        break;
+                    }
                 default:
                     channels['\0'] = data["value"]?.Float() ?? 0f;
                     break;
@@ -327,24 +327,24 @@ public static partial class UnityAvatarBuilder
                 switch (binding.Attribute)
                 {
                     case "position":
-                    {
-                        var rest = slot.LocalPosition.Value;
-                        Curve(slot.LocalPosition, at, samples.Select(s => s.Pose.Vectors.TryGetValue(binding, out var v) ? Mirror(v) / _unit : rest).ToArray(), input, host, Parts);
-                        break;
-                    }
+                        {
+                            var rest = slot.LocalPosition.Value;
+                            Curve(slot.LocalPosition, at, samples.Select(s => s.Pose.Vectors.TryGetValue(binding, out var v) ? Mirror(v) / _unit : rest).ToArray(), input, host, Parts);
+                            break;
+                        }
                     case "scale":
-                    {
-                        var rest = slot.LocalScale.Value;
-                        Curve(slot.LocalScale, at, samples.Select(s => s.Pose.Vectors.TryGetValue(binding, out var v) ? v : rest).ToArray(), input, host, Parts);
-                        break;
-                    }
+                        {
+                            var rest = slot.LocalScale.Value;
+                            Curve(slot.LocalScale, at, samples.Select(s => s.Pose.Vectors.TryGetValue(binding, out var v) ? v : rest).ToArray(), input, host, Parts);
+                            break;
+                        }
                     case "euler":
-                    {
-                        var rest = slot.LocalRotation.Value;
-                        var turns = Aligned(samples.Select(s => s.Pose.Vectors.TryGetValue(binding, out var v) ? EulerDegrees(v) : rest).ToArray());
-                        Curve(slot.LocalRotation, at, turns, input, host, Parts);
-                        break;
-                    }
+                        {
+                            var rest = slot.LocalRotation.Value;
+                            var turns = Aligned(samples.Select(s => s.Pose.Vectors.TryGetValue(binding, out var v) ? EulerDegrees(v) : rest).ToArray());
+                            Curve(slot.LocalRotation, at, turns, input, host, Parts);
+                            break;
+                        }
                 }
             }
 
@@ -406,59 +406,59 @@ public static partial class UnityAvatarBuilder
             switch (kind)
             {
                 case Target.Active:
-                {
-                    bool rest = slot.ActiveSelf.Value;
-                    Curve(slot.ActiveSelf, at, column.Select(v => v is { } f ? f > 0.5f : rest).ToArray(), input, host, Parts, step: true);
-                    return;
-                }
-                case Target.Enabled:
-                {
-                    bool any = false;
-                    foreach (var component in EnabledTargets(slot, binding).ToList())
                     {
-                        bool rest = component.Enabled.Value;
-                        Curve(component.Enabled, at, column.Select(v => v is { } f ? f > 0.5f : rest).ToArray(), input, host, Parts, step: true);
-                        any = true;
+                        bool rest = slot.ActiveSelf.Value;
+                        Curve(slot.ActiveSelf, at, column.Select(v => v is { } f ? f > 0.5f : rest).ToArray(), input, host, Parts, step: true);
+                        return;
                     }
-                    if (!any)
-                        Skip(binding.ClassId == 114 ? "switches of scripts that do not come across" : "switches of other components");
-                    return;
-                }
+                case Target.Enabled:
+                    {
+                        bool any = false;
+                        foreach (var component in EnabledTargets(slot, binding).ToList())
+                        {
+                            bool rest = component.Enabled.Value;
+                            Curve(component.Enabled, at, column.Select(v => v is { } f ? f > 0.5f : rest).ToArray(), input, host, Parts, step: true);
+                            any = true;
+                        }
+                        if (!any)
+                            Skip(binding.ClassId == 114 ? "switches of scripts that do not come across" : "switches of other components");
+                        return;
+                    }
                 case Target.ConstraintWeight:
                 case Target.ConstraintSource:
-                {
-                    if (ConstraintField(slot, binding, kind) is not { } weight)
                     {
-                        Skip("constraint changes on constraints that do not come across");
+                        if (ConstraintField(slot, binding, kind) is not { } weight)
+                        {
+                            Skip("constraint changes on constraints that do not come across");
+                            return;
+                        }
+                        float rest = weight.Value;
+                        Curve(weight, at, column.Select(v => v ?? rest).ToArray(), input, host, Parts);
                         return;
                     }
-                    float rest = weight.Value;
-                    Curve(weight, at, column.Select(v => v ?? rest).ToArray(), input, host, Parts);
-                    return;
-                }
                 case Target.BlendShape:
-                {
-                    if (slot.GetComponent<SkinnedMeshRenderer>() is not { } renderer)
                     {
-                        Skip("shapes on meshes not in the package");
+                        if (slot.GetComponent<SkinnedMeshRenderer>() is not { } renderer)
+                        {
+                            Skip("shapes on meshes not in the package");
+                            return;
+                        }
+                        float rest = _restPose.Floats.TryGetValue(binding, out var r) ? r : 0f;
+                        var weights = column.Select(v => System.Math.Clamp((v ?? rest) / 100f, 0f, 1f)).ToArray();
+                        var parts = weights.Select(w => new[] { w }).ToArray();
+                        if (parts.All(p => Same(p, parts[0])))
+                            return;
+                        var driver = host.AttachComponent<BlendShapeCurveDriver>();
+                        driver.Input.Target = input;
+                        driver.Renderer.Target = renderer;
+                        driver.Scope.Target = _model;
+                        driver.BlendShape.Value = binding.Attribute["blendShape.".Length..];
+                        driver.Priority.Value = SkinnedMeshRenderer.BlendShapePriorityToggle;
+                        foreach (int i in Keep(at, parts, step: false))
+                            driver.AddStop(at[i], weights[i]);
+                        _carried++;
                         return;
                     }
-                    float rest = _restPose.Floats.TryGetValue(binding, out var r) ? r : 0f;
-                    var weights = column.Select(v => System.Math.Clamp((v ?? rest) / 100f, 0f, 1f)).ToArray();
-                    var parts = weights.Select(w => new[] { w }).ToArray();
-                    if (parts.All(p => Same(p, parts[0])))
-                        return;
-                    var driver = host.AttachComponent<BlendShapeCurveDriver>();
-                    driver.Input.Target = input;
-                    driver.Renderer.Target = renderer;
-                    driver.Scope.Target = _model;
-                    driver.BlendShape.Value = binding.Attribute["blendShape.".Length..];
-                    driver.Priority.Value = SkinnedMeshRenderer.BlendShapePriorityToggle;
-                    foreach (int i in Keep(at, parts, step: false))
-                        driver.AddStop(at[i], weights[i]);
-                    _carried++;
-                    return;
-                }
             }
         }
 

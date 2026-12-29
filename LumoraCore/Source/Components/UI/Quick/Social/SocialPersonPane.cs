@@ -370,8 +370,14 @@ internal sealed class SocialPersonPane
         {
             return new ProfileInfo
             {
-                Id = _id, Username = friend.Username, NameColor = friend.NameColor, AvatarHash = friend.AvatarHash, AnimatedPictures = friend.AnimatedPictures,
-                StatusText = friend.StatusText, AccountKind = friend.AccountKind, Note = friend.Note,
+                Id = _id,
+                Username = friend.Username,
+                NameColor = friend.NameColor,
+                AvatarHash = friend.AvatarHash,
+                AnimatedPictures = friend.AnimatedPictures,
+                StatusText = friend.StatusText,
+                AccountKind = friend.AccountKind,
+                Note = friend.Note,
             };
         }
         foreach (var request in social.Requests)
@@ -719,8 +725,12 @@ internal sealed class SocialPersonPane
         {
             badges.Add(new ProfileBadgeInfo
             {
-                Key = ProfileBadgeKinds.AwardPrefix + granted.Key, Name = granted.Name, Description = granted.Description,
-                Color = granted.Color, IconHash = granted.IconHash, Since = granted.GrantedAt,
+                Key = ProfileBadgeKinds.AwardPrefix + granted.Key,
+                Name = granted.Name,
+                Description = granted.Description,
+                Color = granted.Color,
+                IconHash = granted.IconHash,
+                Since = granted.GrantedAt,
             });
         }
         return badges;

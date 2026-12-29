@@ -521,18 +521,18 @@ public static partial class PackageTypeMap
         switch (simple)
         {
             case "SyncRef" or "SyncRefList":
-            {
-                var held = Argument(inner[0], provider: false);
-                if (held == null || held.IsValueType || !typeof(IWorldElement).IsAssignableFrom(held))
-                    return null;
-                return (simple == "SyncRef" ? typeof(SyncRef<>) : typeof(SyncRefList<>)).MakeGenericType(held);
-            }
+                {
+                    var held = Argument(inner[0], provider: false);
+                    if (held == null || held.IsValueType || !typeof(IWorldElement).IsAssignableFrom(held))
+                        return null;
+                    return (simple == "SyncRef" ? typeof(SyncRef<>) : typeof(SyncRefList<>)).MakeGenericType(held);
+                }
             case "Sync":
-            {
-                var held = Argument(inner[0], provider: false);
-                return held != null && (held.IsValueType || held == typeof(string) || held == typeof(Uri))
-                    ? typeof(IField<>).MakeGenericType(held) : null;
-            }
+                {
+                    var held = Argument(inner[0], provider: false);
+                    return held != null && (held.IsValueType || held == typeof(string) || held == typeof(Uri))
+                        ? typeof(IField<>).MakeGenericType(held) : null;
+                }
             case "AssetRef":
                 return AssetType(SimpleName(inner[0])) is { } asset ? typeof(AssetRef<>).MakeGenericType(asset) : null;
         }

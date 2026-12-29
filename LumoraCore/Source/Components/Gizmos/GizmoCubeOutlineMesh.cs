@@ -19,12 +19,12 @@ public sealed class GizmoCubeOutlineMesh : ProceduralMesh
         mesh.Submeshes.Add(submesh);
         const float width = .025f;
         foreach (float a in new[] { -.5f, .5f })
-        foreach (float b in new[] { -.5f, .5f })
-        {
-            Edge(new float3(0, a, b), new float3(1, width, width));
-            Edge(new float3(a, 0, b), new float3(width, 1, width));
-            Edge(new float3(a, b, 0), new float3(width, width, 1));
-        }
+            foreach (float b in new[] { -.5f, .5f })
+            {
+                Edge(new float3(0, a, b), new float3(1, width, width));
+                Edge(new float3(a, 0, b), new float3(width, 1, width));
+                Edge(new float3(a, b, 0), new float3(width, width, 1));
+            }
         meshChanges[MeshChanges.Part.Geometry] = true;
 
         void Edge(float3 position, float3 size)

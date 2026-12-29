@@ -442,13 +442,13 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
                 return;
 
             case "jump":
-            {
-                var light = SelectedLight();
-                var userRoot = World?.LocalUser?.Root?.Slot;
-                if (light != null && userRoot != null && !userRoot.IsDestroyed)
-                    userRoot.GlobalPosition = light.Slot.GlobalPosition + new float3(0f, 0f, 1.2f);
-                return;
-            }
+                {
+                    var light = SelectedLight();
+                    var userRoot = World?.LocalUser?.Root?.Slot;
+                    if (light != null && userRoot != null && !userRoot.IsDestroyed)
+                        userRoot.GlobalPosition = light.Slot.GlobalPosition + new float3(0f, 0f, 1.2f);
+                    return;
+                }
         }
     }
 

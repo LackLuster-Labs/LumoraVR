@@ -14,7 +14,7 @@ namespace Lumora.Core.Scripting;
 [FormerName("PlaceHips", Values = "point=\"Hips\"")]
 public sealed class PlaceFeet : ActionNode
 {
-    public static void Run(ScriptContext ctx, User? user, float3 position, [TellsUnwired("keeps facing")] [Default(0, 0, 0, 1)] floatQ rotation,
+    public static void Run(ScriptContext ctx, User? user, float3 position, [TellsUnwired("keeps facing")][Default(0, 0, 0, 1)] floatQ rotation,
         UserPoint point = UserPoint.Feet)
     {
         bool given = !ctx.IsUnwired(nameof(rotation));

@@ -315,25 +315,25 @@ public sealed class VolumeTexels
         switch (wrap)
         {
             case VolumeWrap.Repeat:
-            {
-                int wrapped = i % size;
-                return wrapped < 0 ? wrapped + size : wrapped;
-            }
+                {
+                    int wrapped = i % size;
+                    return wrapped < 0 ? wrapped + size : wrapped;
+                }
             case VolumeWrap.Clamp:
                 return i < 0 ? 0 : i >= size ? size - 1 : i;
             case VolumeWrap.Mirror:
-            {
-                int period = size * 2;
-                int m = i % period;
-                if (m < 0)
-                    m += period;
-                return m < size ? m : period - 1 - m;
-            }
+                {
+                    int period = size * 2;
+                    int m = i % period;
+                    if (m < 0)
+                        m += period;
+                    return m < size ? m : period - 1 - m;
+                }
             case VolumeWrap.MirrorOnce:
-            {
-                int m = i < 0 ? -1 - i : i;
-                return m >= size ? size - 1 : m;
-            }
+                {
+                    int m = i < 0 ? -1 - i : i;
+                    return m >= size ? size - 1 : m;
+                }
             default:
                 return i < 0 || i >= size ? -1 : i;
         }

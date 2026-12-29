@@ -127,26 +127,26 @@ public class LimbReach : ChainSolver
             case LimbBend.Current:
                 return float3.Lerp(_bend, upper.GlobalRotation * _upperNormal, weight);
             case LimbBend.Parent:
-            {
-                if (upper.Parent == null)
-                    return _bend;
-                var parent = upper.Parent.GlobalRotation * _parentRest.Inverse;
-                return RigMath.Slerp(floatQ.Identity, (parent * _rootRest.Inverse).Normalized, weight) * _bend;
-            }
+                {
+                    if (upper.Parent == null)
+                        return _bend;
+                    var parent = upper.Parent.GlobalRotation * _parentRest.Inverse;
+                    return RigMath.Slerp(floatQ.Identity, (parent * _rootRest.Inverse).Normalized, weight) * _bend;
+                }
             case LimbBend.Target:
-            {
-                var turn = (_goalRotation * _endRest.Inverse).Normalized;
-                return RigMath.Slerp(floatQ.Identity, turn, weight) * _bend;
-            }
+                {
+                    var turn = (_goalRotation * _endRest.Inverse).Normalized;
+                    return RigMath.Slerp(floatQ.Identity, turn, weight) * _bend;
+                }
             case LimbBend.Goal:
-            {
-                if (BendGoal.Target is not { IsDestroyed: false } goal)
-                    return _bend;
-                var normal = float3.Cross(goal.GlobalPosition - upper.GlobalPosition, Goal - upper.GlobalPosition);
-                if (normal.LengthSquared < 1e-18f)
-                    return _bend;
-                return weight >= 1f ? normal : float3.Lerp(_bend, normal, weight);
-            }
+                {
+                    if (BendGoal.Target is not { IsDestroyed: false } goal)
+                        return _bend;
+                    var normal = float3.Cross(goal.GlobalPosition - upper.GlobalPosition, Goal - upper.GlobalPosition);
+                    if (normal.LengthSquared < 1e-18f)
+                        return _bend;
+                    return weight >= 1f ? normal : float3.Lerp(_bend, normal, weight);
+                }
             default:
                 return _bend;
         }

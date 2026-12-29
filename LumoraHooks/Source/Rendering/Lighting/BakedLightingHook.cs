@@ -888,14 +888,22 @@ public sealed partial class BakedLightingHook : NodeBackedComponentHook<BakedLig
             stage = new Node3D { Name = "LightmapBake", Transform = space };
             _tree!.Root.AddChild(stage);
             var sky = SkyFor(owner);
-            var baker = new LightmapGI {
-                Name = "Baker", Quality = (LightmapGI.BakeQuality)System.Math.Clamp((int)owner.Quality.Value, 0, 3),
+            var baker = new LightmapGI
+            {
+                Name = "Baker",
+                Quality = (LightmapGI.BakeQuality)System.Math.Clamp((int)owner.Quality.Value, 0, 3),
                 Bounces = System.Math.Clamp(owner.Bounces.Value, 0, 16),
-                MaxTextureSize = page, DenoiserRange = DenoiserBorder,
-                Directional = owner.Directional.Value, Interior = owner.Interior.Value,
+                MaxTextureSize = page,
+                DenoiserRange = DenoiserBorder,
+                Directional = owner.Directional.Value,
+                Interior = owner.Interior.Value,
                 GenerateProbesSubdiv = LightmapGI.GenerateProbes.Subdiv8,
-                EnvironmentMode = sky.Mode, EnvironmentCustomSky = sky.Sky, EnvironmentCustomColor = sky.Colour,
-                EnvironmentCustomEnergy = System.Math.Max(0f, sky.Energy), UseDenoiser = true, ShadowmaskMode = SunMask,
+                EnvironmentMode = sky.Mode,
+                EnvironmentCustomSky = sky.Sky,
+                EnvironmentCustomColor = sky.Colour,
+                EnvironmentCustomEnergy = System.Math.Max(0f, sky.Energy),
+                UseDenoiser = true,
+                ShadowmaskMode = SunMask,
             };
             stage.AddChild(baker);
             baker.Owner = stage;
@@ -925,8 +933,16 @@ public sealed partial class BakedLightingHook : NodeBackedComponentHook<BakedLig
                 // unwrap never goes under the floor an own uv2 gets - xlinka
                 if (item.Shape.Kind == ShapeKind.Unwrap && longest > 0 && longest * texelScale < BakedLighting.OwnUvFloor)
                     texelScale = BakedLighting.OwnUvFloor / longest;
-                var node = new MeshInstance3D { Name = $"Mesh{nodes.Count}", Mesh = mesh, Transform = item.Transform,
-                    GIMode = GeometryInstance3D.GIModeEnum.Static, Layers = 0, CastShadow = item.Shadow, GILightmapTexelScale = texelScale };
+                var node = new MeshInstance3D
+                {
+                    Name = $"Mesh{nodes.Count}",
+                    Mesh = mesh,
+                    Transform = item.Transform,
+                    GIMode = GeometryInstance3D.GIModeEnum.Static,
+                    Layers = 0,
+                    CastShadow = item.Shadow,
+                    GILightmapTexelScale = texelScale
+                };
                 for (int s = 0; s < item.Materials.Length && s < mesh.GetSurfaceCount(); s++)
                     node.SetSurfaceOverrideMaterial(s, item.Materials[s]!);
                 // a build that knows this mark lights it untraced, like the author's lower lods were baked - xlinka
@@ -951,7 +967,8 @@ public sealed partial class BakedLightingHook : NodeBackedComponentHook<BakedLig
                 light.Owner = stage;
             }
             owner.Status = "Baking lighting";
-            var progress = Callable.From<float, string, bool>((amount, message) => {
+            var progress = Callable.From<float, string, bool>((amount, message) =>
+            {
                 if (_destroyed || owner.CancelRequested) return true;
                 owner.Progress = 0.3f + 0.65f * System.Math.Clamp(amount, 0f, 1f); owner.Status = message;
                 return false;
@@ -1416,7 +1433,8 @@ public sealed partial class BakedLightingHook : NodeBackedComponentHook<BakedLig
                 GodotThread.SetThreadSafetyChecksEnabled(true);
                 Interlocked.Decrement(ref _background);
             }
-        }) { IsBackground = true, Name = "Lightmap bake" };
+        })
+        { IsBackground = true, Name = "Lightmap bake" };
         thread.Start();
         return done.Task;
     }

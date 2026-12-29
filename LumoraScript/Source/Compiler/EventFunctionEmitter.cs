@@ -932,91 +932,91 @@ internal sealed class EventFunctionEmitter
                     BranchTo(label);
                     return;
                 case FlowShapeKind.Branch:
-                {
-                    var condition = Materialize(node, shape.Input);
-                    _f.Mark(node.Tag);
-                    Load(condition);
-                    Either(node, shape.Exits[0], shape.Exits[1], label);
-                    return;
-                }
+                    {
+                        var condition = Materialize(node, shape.Input);
+                        _f.Mark(node.Tag);
+                        Load(condition);
+                        Either(node, shape.Exits[0], shape.Exits[1], label);
+                        return;
+                    }
                 case FlowShapeKind.Toggle:
-                {
-                    var state = Persistent(node, shape.Output);
-                    _f.Mark(node.Tag);
-                    FlagGet(node);
-                    _f.Op(WasmOp.I32Eqz).LocalSet(state[0]);
-                    FlagSet(node, state[0]);
-                    _f.LocalGet(state[0]);
-                    Either(node, shape.Exits[0], shape.Exits[1], label);
-                    return;
-                }
+                    {
+                        var state = Persistent(node, shape.Output);
+                        _f.Mark(node.Tag);
+                        FlagGet(node);
+                        _f.Op(WasmOp.I32Eqz).LocalSet(state[0]);
+                        FlagSet(node, state[0]);
+                        _f.LocalGet(state[0]);
+                        Either(node, shape.Exits[0], shape.Exits[1], label);
+                        return;
+                    }
                 case FlowShapeKind.Once when node.Entry > 0:
                     _f.Mark(node.Tag);
                     FlagSet(node, 0, constant: true);
                     BranchTo(label);
                     return;
                 case FlowShapeKind.Latch:
-                {
-                    int exit = shape.Exits[node.Entry];
-                    _f.Mark(node.Tag);
-                    FlagSet(node, node.Entry == 0 ? 1 : 0, constant: true);
-                    Trace(node, exit);
-                    node = node.Exits[exit];
-                    continue;
-                }
+                    {
+                        int exit = shape.Exits[node.Entry];
+                        _f.Mark(node.Tag);
+                        FlagSet(node, node.Entry == 0 ? 1 : 0, constant: true);
+                        Trace(node, exit);
+                        node = node.Exits[exit];
+                        continue;
+                    }
                 case FlowShapeKind.Once:
-                {
-                    _f.Mark(node.Tag);
-                    FlagGet(node);
-                    _f.Op(WasmOp.I32Eqz);
-                    OpenIf();
-                    FlagSet(node, 1, constant: true);
-                    Trace(node, shape.Exits[0]);
-                    Chain(node.Exits[shape.Exits[0]], label);
-                    Close();
-                    BranchTo(label);
-                    return;
-                }
-                case FlowShapeKind.Cooldown:
-                {
-                    CooldownCheck(node);
-                    OpenIf();
-                    _f.LocalGet(Scratch(node, WasmValueType.F64)).GlobalSet(node.Globals[0]);
-                    Trace(node, shape.Exits[0]);
-                    Chain(node.Exits[shape.Exits[0]], label);
-                    _f.Else();
-                    if (shape.Exits.Length > 1)
                     {
-                        Trace(node, shape.Exits[1]);
-                        Chain(node.Exits[shape.Exits[1]], label);
-                    }
-                    else
-                    {
+                        _f.Mark(node.Tag);
+                        FlagGet(node);
+                        _f.Op(WasmOp.I32Eqz);
+                        OpenIf();
+                        FlagSet(node, 1, constant: true);
+                        Trace(node, shape.Exits[0]);
+                        Chain(node.Exits[shape.Exits[0]], label);
+                        Close();
                         BranchTo(label);
+                        return;
                     }
-                    Close();
-                    return;
-                }
+                case FlowShapeKind.Cooldown:
+                    {
+                        CooldownCheck(node);
+                        OpenIf();
+                        _f.LocalGet(Scratch(node, WasmValueType.F64)).GlobalSet(node.Globals[0]);
+                        Trace(node, shape.Exits[0]);
+                        Chain(node.Exits[shape.Exits[0]], label);
+                        _f.Else();
+                        if (shape.Exits.Length > 1)
+                        {
+                            Trace(node, shape.Exits[1]);
+                            Chain(node.Exits[shape.Exits[1]], label);
+                        }
+                        else
+                        {
+                            BranchTo(label);
+                        }
+                        Close();
+                        return;
+                    }
                 case FlowShapeKind.Stopwatch:
-                {
-                    int exit = shape.Exits[node.Entry];
-                    RunStopwatch(node);
-                    Trace(node, exit);
-                    node = node.Exits[exit];
-                    continue;
-                }
+                    {
+                        int exit = shape.Exits[node.Entry];
+                        RunStopwatch(node);
+                        Trace(node, exit);
+                        node = node.Exits[exit];
+                        continue;
+                    }
                 case FlowShapeKind.Scope:
-                {
-                    Enter(node);
-                    int after = OpenBlock();
-                    Trace(node, shape.Exits[0]);
-                    Chain(node.Exits[shape.Exits[0]], after);
-                    Close();
-                    Leave(node);
-                    Trace(node, shape.Exits[1]);
-                    node = node.Exits[shape.Exits[1]];
-                    continue;
-                }
+                    {
+                        Enter(node);
+                        int after = OpenBlock();
+                        Trace(node, shape.Exits[0]);
+                        Chain(node.Exits[shape.Exits[0]], after);
+                        Close();
+                        Leave(node);
+                        Trace(node, shape.Exits[1]);
+                        node = node.Exits[shape.Exits[1]];
+                        continue;
+                    }
                 case FlowShapeKind.Change:
                     RunChange(node);
                     Trace(node, shape.Exits[0]);
@@ -1027,43 +1027,43 @@ internal sealed class EventFunctionEmitter
                     Either(node, shape.Exits[0], shape.Exits[1], label);
                     return;
                 case FlowShapeKind.Switch:
-                {
-                    // an index past the exits falls out of the outer block and ends the chain
-                    var exits = shape.Exits;
-                    PickIndex(node);
-                    int picked = Scratch(node, WasmValueType.I32);
-                    for (int i = 0; i <= exits.Length; i++)
-                        OpenBlock();
-                    var depths = new int[exits.Length];
-                    for (int i = 0; i < depths.Length; i++)
-                        depths[i] = i;
-                    _f.LocalGet(picked);
-                    _f.BrTable(depths, exits.Length);
-                    for (int i = 0; i < exits.Length; i++)
                     {
+                        // an index past the exits falls out of the outer block and ends the chain
+                        var exits = shape.Exits;
+                        PickIndex(node);
+                        int picked = Scratch(node, WasmValueType.I32);
+                        for (int i = 0; i <= exits.Length; i++)
+                            OpenBlock();
+                        var depths = new int[exits.Length];
+                        for (int i = 0; i < depths.Length; i++)
+                            depths[i] = i;
+                        _f.LocalGet(picked);
+                        _f.BrTable(depths, exits.Length);
+                        for (int i = 0; i < exits.Length; i++)
+                        {
+                            Close();
+                            Trace(node, exits[i]);
+                            Chain(node.Exits[exits[i]], label);
+                        }
                         Close();
-                        Trace(node, exits[i]);
-                        Chain(node.Exits[exits[i]], label);
+                        BranchTo(label);
+                        return;
                     }
-                    Close();
-                    BranchTo(label);
-                    return;
-                }
                 case FlowShapeKind.Sequence:
-                {
-                    _f.Mark(node.Tag);
-                    var exits = shape.Exits;
-                    for (int step = 0; step < exits.Length - 1; step++)
                     {
-                        int next = OpenBlock();
-                        Trace(node, exits[step]);
-                        Chain(node.Exits[exits[step]], next);
-                        Close();
+                        _f.Mark(node.Tag);
+                        var exits = shape.Exits;
+                        for (int step = 0; step < exits.Length - 1; step++)
+                        {
+                            int next = OpenBlock();
+                            Trace(node, exits[step]);
+                            Chain(node.Exits[exits[step]], next);
+                            Close();
+                        }
+                        Trace(node, exits[^1]);
+                        node = node.Exits[exits[^1]];
+                        continue;
                     }
-                    Trace(node, exits[^1]);
-                    node = node.Exits[exits[^1]];
-                    continue;
-                }
                 default:
                     Loop(node);
                     Trace(node, shape.Exits[1]);
@@ -1273,67 +1273,67 @@ internal sealed class EventFunctionEmitter
         switch (shape.Kind)
         {
             case FlowShapeKind.Each:
-            {
-                int of = Scratch(node, WasmValueType.I32);
-                EachSourceOf(node, shape);
-                _f.LocalSet(of);
-                _f.I32Const((int)shape.Source).LocalGet(of).Call(_imports.EachCount).LocalSet(limit);
-                break;
-            }
-            case FlowShapeKind.ListEach:
-            {
-                int of = Scratch(node, WasmValueType.I32);
-                var list = Materialize(node, shape.Input);
-                _f.Mark(node.Tag);
-                Load(list);
-                _f.LocalSet(of);
-                _f.LocalGet(of);
-                PassUnwired(node.Helpers[0], null);
-                _f.Call(node.HelperImports[0]).LocalSet(limit);
-                break;
-            }
-            case FlowShapeKind.Range:
-            {
-                var start = Materialize(node, shape.Start);
-                var end = Materialize(node, shape.End);
-                var step = Materialize(node, shape.Step);
-                var (first, stride, wide) = LoopLocals(node);
-                _f.Mark(node.Tag);
-                Load(start);
-                _f.LocalSet(first);
-                Load(step);
-                _f.LocalSet(stride);
-                // turns = (end - start) / step + 1 if not negative, in 64 bits so the int difference cant overflow.
-                // step 0 gives none
-                _f.I32Const(0).LocalSet(limit);
-                _f.LocalGet(stride);
-                _f.If();
-                Load(end);
-                _f.Op(WasmOp.I64ExtendI32S).LocalGet(first).Op(WasmOp.I64ExtendI32S).Op(WasmOp.I64Sub);
-                _f.LocalGet(stride).Op(WasmOp.I64ExtendI32S).Op(WasmOp.I64DivS).LocalSet(wide);
-                _f.LocalGet(wide).I64Const(0).Op(WasmOp.I64GeS);
-                _f.If();
-                _f.LocalGet(wide).I64Const(int.MaxValue - 1).Op(WasmOp.I64GtS);
-                _f.If().I64Const(int.MaxValue - 1).LocalSet(wide).End();
-                _f.LocalGet(wide).Op(WasmOp.I32WrapI64).I32Const(1).Op(WasmOp.I32Add).LocalSet(limit);
-                _f.End();
-                _f.End();
-                break;
-            }
-            default:
-            {
-                var count = Materialize(node, shape.Input);
-                Location? reverse = Reversing(node) ? Materialize(node, shape.Reverse) : null;
-                _f.Mark(node.Tag);
-                Load(count);
-                _f.LocalSet(limit);
-                if (reverse is { } flag)
                 {
-                    Load(flag);
-                    _f.LocalSet(LoopLocals(node).First);
+                    int of = Scratch(node, WasmValueType.I32);
+                    EachSourceOf(node, shape);
+                    _f.LocalSet(of);
+                    _f.I32Const((int)shape.Source).LocalGet(of).Call(_imports.EachCount).LocalSet(limit);
+                    break;
                 }
-                break;
-            }
+            case FlowShapeKind.ListEach:
+                {
+                    int of = Scratch(node, WasmValueType.I32);
+                    var list = Materialize(node, shape.Input);
+                    _f.Mark(node.Tag);
+                    Load(list);
+                    _f.LocalSet(of);
+                    _f.LocalGet(of);
+                    PassUnwired(node.Helpers[0], null);
+                    _f.Call(node.HelperImports[0]).LocalSet(limit);
+                    break;
+                }
+            case FlowShapeKind.Range:
+                {
+                    var start = Materialize(node, shape.Start);
+                    var end = Materialize(node, shape.End);
+                    var step = Materialize(node, shape.Step);
+                    var (first, stride, wide) = LoopLocals(node);
+                    _f.Mark(node.Tag);
+                    Load(start);
+                    _f.LocalSet(first);
+                    Load(step);
+                    _f.LocalSet(stride);
+                    // turns = (end - start) / step + 1 if not negative, in 64 bits so the int difference cant overflow.
+                    // step 0 gives none
+                    _f.I32Const(0).LocalSet(limit);
+                    _f.LocalGet(stride);
+                    _f.If();
+                    Load(end);
+                    _f.Op(WasmOp.I64ExtendI32S).LocalGet(first).Op(WasmOp.I64ExtendI32S).Op(WasmOp.I64Sub);
+                    _f.LocalGet(stride).Op(WasmOp.I64ExtendI32S).Op(WasmOp.I64DivS).LocalSet(wide);
+                    _f.LocalGet(wide).I64Const(0).Op(WasmOp.I64GeS);
+                    _f.If();
+                    _f.LocalGet(wide).I64Const(int.MaxValue - 1).Op(WasmOp.I64GtS);
+                    _f.If().I64Const(int.MaxValue - 1).LocalSet(wide).End();
+                    _f.LocalGet(wide).Op(WasmOp.I32WrapI64).I32Const(1).Op(WasmOp.I32Add).LocalSet(limit);
+                    _f.End();
+                    _f.End();
+                    break;
+                }
+            default:
+                {
+                    var count = Materialize(node, shape.Input);
+                    Location? reverse = Reversing(node) ? Materialize(node, shape.Reverse) : null;
+                    _f.Mark(node.Tag);
+                    Load(count);
+                    _f.LocalSet(limit);
+                    if (reverse is { } flag)
+                    {
+                        Load(flag);
+                        _f.LocalSet(LoopLocals(node).First);
+                    }
+                    break;
+                }
         }
         _f.I32Const(0).LocalSet(counter);
     }
@@ -1347,11 +1347,11 @@ internal sealed class EventFunctionEmitter
         switch (shape.Kind)
         {
             case FlowShapeKind.Range:
-            {
-                var (first, stride, _) = LoopLocals(node);
-                _f.LocalGet(first).LocalGet(counter).LocalGet(stride).Op(WasmOp.I32Mul).Op(WasmOp.I32Add).LocalSet(index[0]);
-                break;
-            }
+                {
+                    var (first, stride, _) = LoopLocals(node);
+                    _f.LocalGet(first).LocalGet(counter).LocalGet(stride).Op(WasmOp.I32Mul).Op(WasmOp.I32Add).LocalSet(index[0]);
+                    break;
+                }
             case FlowShapeKind.Repeat when Reversing(node):
                 _f.LocalGet(limit).I32Const(1).Op(WasmOp.I32Sub).LocalGet(counter).Op(WasmOp.I32Sub);
                 _f.LocalGet(counter).LocalGet(LoopLocals(node).First).Select().LocalSet(index[0]);
@@ -1968,30 +1968,30 @@ internal sealed class EventFunctionEmitter
                 break;
 
             case StateKind.SequenceStep:
-            {
-                var node = state.Node!;
-                _f.Mark(node.Tag);
-                var exits = node.Overload.Shape!.Exits;
-                if (state.Step + 1 < exits.Length)
-                    Push(_sequenceStep[(node, state.Step + 1)]);
-                Trace(node, exits[state.Step]);
-                Goto(node.Exits[exits[state.Step]], 0);
-                break;
-            }
+                {
+                    var node = state.Node!;
+                    _f.Mark(node.Tag);
+                    var exits = node.Overload.Shape!.Exits;
+                    if (state.Step + 1 < exits.Length)
+                        Push(_sequenceStep[(node, state.Step + 1)]);
+                    Trace(node, exits[state.Step]);
+                    Goto(node.Exits[exits[state.Step]], 0);
+                    break;
+                }
 
             case StateKind.RepeatCheck:
                 EmitRepeatCheck(state.Node!);
                 break;
 
             case StateKind.ScopeLeave:
-            {
-                var node = state.Node!;
-                var exits = node.Overload.Shape!.Exits;
-                Leave(node);
-                Trace(node, exits[1]);
-                Goto(node.Exits[exits[1]], 0);
-                break;
-            }
+                {
+                    var node = state.Node!;
+                    var exits = node.Overload.Shape!.Exits;
+                    Leave(node);
+                    Trace(node, exits[1]);
+                    Goto(node.Exits[exits[1]], 0);
+                    break;
+                }
 
             default:
                 EmitRun(state.Node!);
@@ -2009,18 +2009,18 @@ internal sealed class EventFunctionEmitter
                 break;
 
             case NodeKind.Action when node.FailedExit >= 0:
-            {
-                RunAction(node);
-                int failed = Scratch(node, WasmValueType.I32);
-                _f.GlobalGet(_imports.Failed).LocalSet(failed);
-                _f.I32Const(Target(node.Exits[node.FailedExit]));
-                _f.I32Const(Target(ExitOf(node, 0)));
-                _f.LocalGet(failed);
-                _f.Select().LocalSet(_state);
-                TraceEither(node, node.FailedExit, 0, failed);
-                _f.Br(_loopDepth);
-                break;
-            }
+                {
+                    RunAction(node);
+                    int failed = Scratch(node, WasmValueType.I32);
+                    _f.GlobalGet(_imports.Failed).LocalSet(failed);
+                    _f.I32Const(Target(node.Exits[node.FailedExit]));
+                    _f.I32Const(Target(ExitOf(node, 0)));
+                    _f.LocalGet(failed);
+                    _f.Select().LocalSet(_state);
+                    TraceEither(node, node.FailedExit, 0, failed);
+                    _f.Br(_loopDepth);
+                    break;
+                }
 
             case NodeKind.Action:
                 RunAction(node);
@@ -2067,160 +2067,160 @@ internal sealed class EventFunctionEmitter
                 break;
 
             default:
-            {
-                var shape = node.Overload.Shape!;
-                if (_structuredLoops.Contains(node))
                 {
-                    _nest = 0;
-                    Loop(node);
-                    Trace(node, shape.Exits[1]);
-                    Goto(node.Exits[shape.Exits[1]], 0);
-                }
-                else if (shape.Kind == FlowShapeKind.Delay)
-                {
-                    ArmDelay(node);
-                    Goto(null, 0);
-                }
-                else if (shape.Kind == FlowShapeKind.Scope)
-                {
-                    Enter(node);
-                    Push(_scopeLeave[node]);
-                    Trace(node, shape.Exits[0]);
-                    Goto(node.Exits[shape.Exits[0]], 0);
-                }
-                else if (shape.Kind == FlowShapeKind.Switch)
-                {
-                    PickIndex(node);
-                    int picked = Scratch(node, WasmValueType.I32);
-                    _f.I32Const(_pop).LocalSet(_state);
-                    for (int i = 0; i < shape.Exits.Length; i++)
+                    var shape = node.Overload.Shape!;
+                    if (_structuredLoops.Contains(node))
                     {
-                        _f.LocalGet(picked).I32Const(i).Op(WasmOp.I32Eq);
-                        _f.If();
-                        Trace(node, shape.Exits[i]);
-                        _f.I32Const(Target(node.Exits[shape.Exits[i]])).LocalSet(_state);
-                        _f.End();
-                    }
-                    _f.Br(_loopDepth);
-                }
-                else if (shape.Kind == FlowShapeKind.Branch)
-                {
-                    var condition = Materialize(node, shape.Input);
-                    int taken = Scratch(node, WasmValueType.I32);
-                    _f.Mark(node.Tag);
-                    Load(condition);
-                    _f.LocalSet(taken);
-                    _f.I32Const(Target(node.Exits[shape.Exits[0]]));
-                    _f.I32Const(Target(node.Exits[shape.Exits[1]]));
-                    _f.LocalGet(taken);
-                    _f.Select().LocalSet(_state);
-                    TraceEither(node, shape.Exits[0], shape.Exits[1], taken);
-                    _f.Br(_loopDepth);
-                }
-                else if (shape.Kind == FlowShapeKind.While)
-                {
-                    _f.Mark(node.Tag);
-                    SaveHolds(node);
-                    _f.I32Const(_repeatCheck[node]).LocalSet(_state);
-                    _f.Br(_loopDepth);
-                }
-                else if (shape.Kind is FlowShapeKind.Each or FlowShapeKind.ListEach or FlowShapeKind.Range)
-                {
-                    EnterCounted(node);
-                    SaveHolds(node);
-                    _f.I32Const(_repeatCheck[node]).LocalSet(_state);
-                    _f.Br(_loopDepth);
-                }
-                else if (shape.Kind == FlowShapeKind.Once && node.Entry > 0)
-                {
-                    _f.Mark(node.Tag);
-                    FlagSet(node, 0, constant: true);
-                    Goto(null, 0);
-                }
-                else if (shape.Kind == FlowShapeKind.Latch)
-                {
-                    int exit = shape.Exits[node.Entry];
-                    _f.Mark(node.Tag);
-                    FlagSet(node, node.Entry == 0 ? 1 : 0, constant: true);
-                    Trace(node, exit);
-                    Goto(node.Exits[exit], 0);
-                }
-                else if (shape.Kind == FlowShapeKind.Once)
-                {
-                    _f.Mark(node.Tag);
-                    FlagGet(node);
-                    _f.Op(WasmOp.I32Eqz);
-                    _f.If();
-                    FlagSet(node, 1, constant: true);
-                    Trace(node, shape.Exits[0]);
-                    Goto(node.Exits[shape.Exits[0]], 1);
-                    _f.End();
-                    Goto(null, 0);
-                }
-                else if (shape.Kind == FlowShapeKind.Toggle)
-                {
-                    var state = Persistent(node, shape.Output);
-                    _f.Mark(node.Tag);
-                    FlagGet(node);
-                    _f.Op(WasmOp.I32Eqz).LocalSet(state[0]);
-                    FlagSet(node, state[0]);
-                    _f.I32Const(Target(node.Exits[shape.Exits[0]]));
-                    _f.I32Const(Target(node.Exits[shape.Exits[1]]));
-                    _f.LocalGet(state[0]);
-                    _f.Select().LocalSet(_state);
-                    TraceEither(node, shape.Exits[0], shape.Exits[1], state[0]);
-                    _f.Br(_loopDepth);
-                }
-                else if (shape.Kind == FlowShapeKind.Cooldown)
-                {
-                    CooldownCheck(node);
-                    _f.If();
-                    _f.LocalGet(Scratch(node, WasmValueType.F64)).GlobalSet(node.Globals[0]);
-                    Trace(node, shape.Exits[0]);
-                    Goto(node.Exits[shape.Exits[0]], 1);
-                    _f.End();
-                    if (shape.Exits.Length > 1)
-                    {
+                        _nest = 0;
+                        Loop(node);
                         Trace(node, shape.Exits[1]);
                         Goto(node.Exits[shape.Exits[1]], 0);
                     }
-                    else
+                    else if (shape.Kind == FlowShapeKind.Delay)
                     {
+                        ArmDelay(node);
                         Goto(null, 0);
                     }
+                    else if (shape.Kind == FlowShapeKind.Scope)
+                    {
+                        Enter(node);
+                        Push(_scopeLeave[node]);
+                        Trace(node, shape.Exits[0]);
+                        Goto(node.Exits[shape.Exits[0]], 0);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Switch)
+                    {
+                        PickIndex(node);
+                        int picked = Scratch(node, WasmValueType.I32);
+                        _f.I32Const(_pop).LocalSet(_state);
+                        for (int i = 0; i < shape.Exits.Length; i++)
+                        {
+                            _f.LocalGet(picked).I32Const(i).Op(WasmOp.I32Eq);
+                            _f.If();
+                            Trace(node, shape.Exits[i]);
+                            _f.I32Const(Target(node.Exits[shape.Exits[i]])).LocalSet(_state);
+                            _f.End();
+                        }
+                        _f.Br(_loopDepth);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Branch)
+                    {
+                        var condition = Materialize(node, shape.Input);
+                        int taken = Scratch(node, WasmValueType.I32);
+                        _f.Mark(node.Tag);
+                        Load(condition);
+                        _f.LocalSet(taken);
+                        _f.I32Const(Target(node.Exits[shape.Exits[0]]));
+                        _f.I32Const(Target(node.Exits[shape.Exits[1]]));
+                        _f.LocalGet(taken);
+                        _f.Select().LocalSet(_state);
+                        TraceEither(node, shape.Exits[0], shape.Exits[1], taken);
+                        _f.Br(_loopDepth);
+                    }
+                    else if (shape.Kind == FlowShapeKind.While)
+                    {
+                        _f.Mark(node.Tag);
+                        SaveHolds(node);
+                        _f.I32Const(_repeatCheck[node]).LocalSet(_state);
+                        _f.Br(_loopDepth);
+                    }
+                    else if (shape.Kind is FlowShapeKind.Each or FlowShapeKind.ListEach or FlowShapeKind.Range)
+                    {
+                        EnterCounted(node);
+                        SaveHolds(node);
+                        _f.I32Const(_repeatCheck[node]).LocalSet(_state);
+                        _f.Br(_loopDepth);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Once && node.Entry > 0)
+                    {
+                        _f.Mark(node.Tag);
+                        FlagSet(node, 0, constant: true);
+                        Goto(null, 0);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Latch)
+                    {
+                        int exit = shape.Exits[node.Entry];
+                        _f.Mark(node.Tag);
+                        FlagSet(node, node.Entry == 0 ? 1 : 0, constant: true);
+                        Trace(node, exit);
+                        Goto(node.Exits[exit], 0);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Once)
+                    {
+                        _f.Mark(node.Tag);
+                        FlagGet(node);
+                        _f.Op(WasmOp.I32Eqz);
+                        _f.If();
+                        FlagSet(node, 1, constant: true);
+                        Trace(node, shape.Exits[0]);
+                        Goto(node.Exits[shape.Exits[0]], 1);
+                        _f.End();
+                        Goto(null, 0);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Toggle)
+                    {
+                        var state = Persistent(node, shape.Output);
+                        _f.Mark(node.Tag);
+                        FlagGet(node);
+                        _f.Op(WasmOp.I32Eqz).LocalSet(state[0]);
+                        FlagSet(node, state[0]);
+                        _f.I32Const(Target(node.Exits[shape.Exits[0]]));
+                        _f.I32Const(Target(node.Exits[shape.Exits[1]]));
+                        _f.LocalGet(state[0]);
+                        _f.Select().LocalSet(_state);
+                        TraceEither(node, shape.Exits[0], shape.Exits[1], state[0]);
+                        _f.Br(_loopDepth);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Cooldown)
+                    {
+                        CooldownCheck(node);
+                        _f.If();
+                        _f.LocalGet(Scratch(node, WasmValueType.F64)).GlobalSet(node.Globals[0]);
+                        Trace(node, shape.Exits[0]);
+                        Goto(node.Exits[shape.Exits[0]], 1);
+                        _f.End();
+                        if (shape.Exits.Length > 1)
+                        {
+                            Trace(node, shape.Exits[1]);
+                            Goto(node.Exits[shape.Exits[1]], 0);
+                        }
+                        else
+                        {
+                            Goto(null, 0);
+                        }
+                    }
+                    else if (shape.Kind == FlowShapeKind.Stopwatch)
+                    {
+                        int exit = shape.Exits[node.Entry];
+                        RunStopwatch(node);
+                        Trace(node, exit);
+                        Goto(node.Exits[exit], 0);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Change)
+                    {
+                        RunChange(node);
+                        Trace(node, shape.Exits[0]);
+                        Goto(node.Exits[shape.Exits[0]], 0);
+                    }
+                    else if (shape.Kind == FlowShapeKind.Watch)
+                    {
+                        int changed = RunWatch(node);
+                        _f.I32Const(Target(node.Exits[shape.Exits[0]]));
+                        _f.I32Const(Target(node.Exits[shape.Exits[1]]));
+                        _f.LocalGet(changed);
+                        _f.Select().LocalSet(_state);
+                        TraceEither(node, shape.Exits[0], shape.Exits[1], changed);
+                        _f.Br(_loopDepth);
+                    }
+                    else
+                    {
+                        EnterCounted(node);
+                        SaveHolds(node);
+                        _f.I32Const(_repeatCheck[node]).LocalSet(_state);
+                        _f.Br(_loopDepth);
+                    }
+                    break;
                 }
-                else if (shape.Kind == FlowShapeKind.Stopwatch)
-                {
-                    int exit = shape.Exits[node.Entry];
-                    RunStopwatch(node);
-                    Trace(node, exit);
-                    Goto(node.Exits[exit], 0);
-                }
-                else if (shape.Kind == FlowShapeKind.Change)
-                {
-                    RunChange(node);
-                    Trace(node, shape.Exits[0]);
-                    Goto(node.Exits[shape.Exits[0]], 0);
-                }
-                else if (shape.Kind == FlowShapeKind.Watch)
-                {
-                    int changed = RunWatch(node);
-                    _f.I32Const(Target(node.Exits[shape.Exits[0]]));
-                    _f.I32Const(Target(node.Exits[shape.Exits[1]]));
-                    _f.LocalGet(changed);
-                    _f.Select().LocalSet(_state);
-                    TraceEither(node, shape.Exits[0], shape.Exits[1], changed);
-                    _f.Br(_loopDepth);
-                }
-                else
-                {
-                    EnterCounted(node);
-                    SaveHolds(node);
-                    _f.I32Const(_repeatCheck[node]).LocalSet(_state);
-                    _f.Br(_loopDepth);
-                }
-                break;
-            }
         }
     }
 
@@ -2839,17 +2839,17 @@ internal sealed class EventFunctionEmitter
                 break;
             case ScriptTypeKind.Vector:
             case ScriptTypeKind.Coded:
-            {
-                ulong raw = constant.RawLanes[lane];
-                switch (type.Lanes[lane])
                 {
-                    case WasmValueType.I32: _f.I32Const(LaneCodec.ToInt(raw)); break;
-                    case WasmValueType.I64: _f.I64Const(LaneCodec.ToLong(raw)); break;
-                    case WasmValueType.F32: _f.F32Const(LaneCodec.ToFloat(raw)); break;
-                    default: _f.F64Const(LaneCodec.ToDouble(raw)); break;
+                    ulong raw = constant.RawLanes[lane];
+                    switch (type.Lanes[lane])
+                    {
+                        case WasmValueType.I32: _f.I32Const(LaneCodec.ToInt(raw)); break;
+                        case WasmValueType.I64: _f.I64Const(LaneCodec.ToLong(raw)); break;
+                        case WasmValueType.F32: _f.F32Const(LaneCodec.ToFloat(raw)); break;
+                        default: _f.F64Const(LaneCodec.ToDouble(raw)); break;
+                    }
+                    break;
                 }
-                break;
-            }
             default:
                 if (constant.Binding >= 0)
                     _f.I32Const(constant.Binding + 1);

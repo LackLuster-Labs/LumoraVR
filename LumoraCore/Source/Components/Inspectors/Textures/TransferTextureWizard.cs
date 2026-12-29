@@ -598,13 +598,13 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
                 ForgetPicks();
                 return;
             case "swap":
-            {
-                var from = From.Target;
-                From.Target = To.Target;
-                To.Target = from;
-                ForgetPicks();
-                return;
-            }
+                {
+                    var from = From.Target;
+                    From.Target = To.Target;
+                    To.Target = from;
+                    ForgetPicks();
+                    return;
+                }
             case "rescan":
                 Dirty();
                 return;

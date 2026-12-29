@@ -717,8 +717,13 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             name.HitTarget.Value = false;
             _rows.Add(new Row
             {
-                Slot = slot, Element = element, Panel = panel, Text = text,
-                NameRect = SettingsUI.Rect(name.Slot), Name = name, Link = ProfileLink.On(name),
+                Slot = slot,
+                Element = element,
+                Panel = panel,
+                Text = text,
+                NameRect = SettingsUI.Rect(name.Slot),
+                Name = name,
+                Link = ProfileLink.On(name),
             });
         }
         return _rows[index];

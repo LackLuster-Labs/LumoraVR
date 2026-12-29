@@ -111,7 +111,14 @@ internal sealed class UnityTexturePixels
             Buffer.BlockCopy(texture.Pixels, ((top + row) * texture.Width + x) * 4, cropped, row * w * 4, w * 4);
         return new UnityTexturePixels
         {
-            Name = name, Width = w, Height = h, Pixels = cropped, Linear = texture.Linear, Mipmaps = texture.Mipmaps, WrapU = 1, WrapV = 1,
+            Name = name,
+            Width = w,
+            Height = h,
+            Pixels = cropped,
+            Linear = texture.Linear,
+            Mipmaps = texture.Mipmaps,
+            WrapU = 1,
+            WrapV = 1,
             Format = texture.Format,
         };
     }
@@ -185,12 +192,12 @@ internal sealed class UnityTexturePixels
                 return BlockDecoder.DecodeRgba8(data, width, height, BlockDecoder.Kind.Bc7);
             case 28:
             case 29:
-            {
-                var blocks = CrnTranscoder.Transcode(data.ToArray(), out var header);
-                if (blocks == null || header.Width != width || header.Height != height)
-                    return null;
-                return BlockDecoder.DecodeRgba8(blocks, width, height, format == 28 ? BlockDecoder.Kind.Bc1 : BlockDecoder.Kind.Bc3);
-            }
+                {
+                    var blocks = CrnTranscoder.Transcode(data.ToArray(), out var header);
+                    if (blocks == null || header.Width != width || header.Height != height)
+                        return null;
+                    return BlockDecoder.DecodeRgba8(blocks, width, height, format == 28 ? BlockDecoder.Kind.Bc1 : BlockDecoder.Kind.Bc3);
+                }
         }
         int size = BytesPerPixel(format);
         long count = (long)width * height;
@@ -208,17 +215,17 @@ internal sealed class UnityTexturePixels
                     Put(rgba, o, 255, 255, 255, p[0]);
                     break;
                 case 2:
-                {
-                    int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
-                    Put(rgba, o, Nibble(v >> 8), Nibble(v >> 4), Nibble(v), Nibble(v >> 12));
-                    break;
-                }
+                    {
+                        int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
+                        Put(rgba, o, Nibble(v >> 8), Nibble(v >> 4), Nibble(v), Nibble(v >> 12));
+                        break;
+                    }
                 case 13:
-                {
-                    int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
-                    Put(rgba, o, Nibble(v >> 12), Nibble(v >> 8), Nibble(v >> 4), Nibble(v));
-                    break;
-                }
+                    {
+                        int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
+                        Put(rgba, o, Nibble(v >> 12), Nibble(v >> 8), Nibble(v >> 4), Nibble(v));
+                        break;
+                    }
                 case 3:
                     Put(rgba, o, p[0], p[1], p[2], 255);
                     break;
@@ -232,12 +239,12 @@ internal sealed class UnityTexturePixels
                     Put(rgba, o, p[2], p[1], p[0], p[3]);
                     break;
                 case 7:
-                {
-                    int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
-                    int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
-                    Put(rgba, o, (byte)((r << 3) | (r >> 2)), (byte)((g << 2) | (g >> 4)), (byte)((b << 3) | (b >> 2)), 255);
-                    break;
-                }
+                    {
+                        int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
+                        int r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+                        Put(rgba, o, (byte)((r << 3) | (r >> 2)), (byte)((g << 2) | (g >> 4)), (byte)((b << 3) | (b >> 2)), 255);
+                        break;
+                    }
                 case 63:
                     Put(rgba, o, p[0], 0, 0, 255);
                     break;
@@ -287,14 +294,14 @@ internal sealed class UnityTexturePixels
                 case 19: c[0] = Single(p, 0); c[1] = Single(p, 4); break;
                 case 20: c[0] = Single(p, 0); c[1] = Single(p, 4); c[2] = Single(p, 8); c[3] = Single(p, 12); break;
                 case 22:
-                {
-                    uint v = BinaryPrimitives.ReadUInt32LittleEndian(p);
-                    float scale = MathF.Pow(2f, (int)(v >> 27) - 15 - 9);
-                    c[0] = (v & 511) * scale;
-                    c[1] = ((v >> 9) & 511) * scale;
-                    c[2] = ((v >> 18) & 511) * scale;
-                    break;
-                }
+                    {
+                        uint v = BinaryPrimitives.ReadUInt32LittleEndian(p);
+                        float scale = MathF.Pow(2f, (int)(v >> 27) - 15 - 9);
+                        c[0] = (v & 511) * scale;
+                        c[1] = ((v >> 9) & 511) * scale;
+                        c[2] = ((v >> 18) & 511) * scale;
+                        break;
+                    }
                 default:
                     return null;
             }

@@ -58,9 +58,22 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
     // whole name only, two letters in a longer name arent a viseme -xlinka
     private static readonly Dictionary<string, Viseme> Codes = new(StringComparer.Ordinal)
     {
-        ["sil"] = Viseme.Silence, ["pp"] = Viseme.PP, ["ff"] = Viseme.FF, ["th"] = Viseme.TH, ["dd"] = Viseme.DD,
-        ["kk"] = Viseme.KK, ["ch"] = Viseme.CH, ["ss"] = Viseme.SS, ["nn"] = Viseme.NN, ["rr"] = Viseme.RR,
-        ["aa"] = Viseme.AA, ["e"] = Viseme.E, ["ee"] = Viseme.E, ["ih"] = Viseme.IH, ["oh"] = Viseme.OH, ["ou"] = Viseme.OU,
+        ["sil"] = Viseme.Silence,
+        ["pp"] = Viseme.PP,
+        ["ff"] = Viseme.FF,
+        ["th"] = Viseme.TH,
+        ["dd"] = Viseme.DD,
+        ["kk"] = Viseme.KK,
+        ["ch"] = Viseme.CH,
+        ["ss"] = Viseme.SS,
+        ["nn"] = Viseme.NN,
+        ["rr"] = Viseme.RR,
+        ["aa"] = Viseme.AA,
+        ["e"] = Viseme.E,
+        ["ee"] = Viseme.E,
+        ["ih"] = Viseme.IH,
+        ["oh"] = Viseme.OH,
+        ["ou"] = Viseme.OU,
     };
 
     private static readonly string[] VisemeWords = { "vrc.v_", "v_", "viseme_" };

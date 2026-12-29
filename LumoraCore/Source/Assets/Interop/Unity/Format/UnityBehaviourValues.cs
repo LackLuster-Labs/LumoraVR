@@ -146,13 +146,13 @@ internal static class UnityBehaviourValues
                 entry.Children = ReadUntil(reader, types, depth, 0x07);
                 return entry;
             case 0x08:
-            {
-                int count = reader.ReadInt32(), size = reader.ReadInt32();
-                if (count < 0 || size < 0 || (long)count * size > reader.BaseStream.Length)
-                    throw new InvalidDataException("a primitive array runs past the table");
-                reader.ReadBytes(count * size);
-                return entry;
-            }
+                {
+                    int count = reader.ReadInt32(), size = reader.ReadInt32();
+                    if (count < 0 || size < 0 || (long)count * size > reader.BaseStream.Length)
+                        throw new InvalidDataException("a primitive array runs past the table");
+                    reader.ReadBytes(count * size);
+                    return entry;
+                }
             case 0x09:
             case 0x0A:
                 reader.ReadInt32();
@@ -221,11 +221,11 @@ internal static class UnityBehaviourValues
         switch (code)
         {
             case 0x2F:
-            {
-                int id = reader.ReadInt32();
-                types[id] = ReadText(reader);
-                return;
-            }
+                {
+                    int id = reader.ReadInt32();
+                    types[id] = ReadText(reader);
+                    return;
+                }
             case 0x30:
                 reader.ReadInt32();
                 return;

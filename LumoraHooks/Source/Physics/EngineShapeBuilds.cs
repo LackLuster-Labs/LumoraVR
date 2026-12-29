@@ -107,26 +107,26 @@ internal sealed class EngineShapeBuilds : IShapeBuildBackend
         switch (data.Kind)
         {
             case ShapeBuildKind.Mesh:
-            {
-                type = (int)PhysicsServer3D.ShapeType.ConcavePolygon;
-                holder = new global::Godot.Collections.Dictionary();
-                using (var faces = Variant.CreateFrom(Vector3Span(data.Points, data.Count)))
-                    holder["faces"] = faces;
-                holder["backface_collision"] = data.BackFaces;
-                payload = holder;
-                break;
-            }
+                {
+                    type = (int)PhysicsServer3D.ShapeType.ConcavePolygon;
+                    holder = new global::Godot.Collections.Dictionary();
+                    using (var faces = Variant.CreateFrom(Vector3Span(data.Points, data.Count)))
+                        holder["faces"] = faces;
+                    holder["backface_collision"] = data.BackFaces;
+                    payload = holder;
+                    break;
+                }
             case ShapeBuildKind.Field:
-            {
-                type = (int)PhysicsServer3D.ShapeType.Heightmap;
-                holder = new global::Godot.Collections.Dictionary();
-                using (var heights = Variant.CreateFrom(new Span<float>(data.Heights, 0, System.Math.Min(data.Heights.Length, data.Width * data.Depth))))
-                    holder["heights"] = heights;
-                holder["width"] = data.Width;
-                holder["depth"] = data.Depth;
-                payload = holder;
-                break;
-            }
+                {
+                    type = (int)PhysicsServer3D.ShapeType.Heightmap;
+                    holder = new global::Godot.Collections.Dictionary();
+                    using (var heights = Variant.CreateFrom(new Span<float>(data.Heights, 0, System.Math.Min(data.Heights.Length, data.Width * data.Depth))))
+                        holder["heights"] = heights;
+                    holder["width"] = data.Width;
+                    holder["depth"] = data.Depth;
+                    payload = holder;
+                    break;
+                }
             default:
                 type = (int)PhysicsServer3D.ShapeType.ConvexPolygon;
                 payload = Variant.CreateFrom(Vector3Span(data.Points, data.Count));

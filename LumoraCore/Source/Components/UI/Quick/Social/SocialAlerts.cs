@@ -29,8 +29,14 @@ internal static class SocialAlerts
                 continue;
             var entry = new SocialEntry
             {
-                Key = "a.req." + request.Id, AccountId = request.FromUserId, Name = request.FromUsername, NameInk = PeopleFormat.NameColor(request.NameColor),
-                Hash = request.AvatarHash, Moving = request.AnimatedPictures, Ref = request.Id, Line = SocialText.WantsFriends.Resolve(),
+                Key = "a.req." + request.Id,
+                AccountId = request.FromUserId,
+                Name = request.FromUsername,
+                NameInk = PeopleFormat.NameColor(request.NameColor),
+                Hash = request.AvatarHash,
+                Moving = request.AnimatedPictures,
+                Ref = request.Id,
+                Line = SocialText.WantsFriends.Resolve(),
             };
             entry.Offer(SocialAct.Accept, PeopleLocale.Accept.Resolve(), ActionColour.Of(ActionColour.Friends))
                 .Offer(SocialAct.Decline, PeopleLocale.Decline.Resolve(), null);
@@ -72,8 +78,14 @@ internal static class SocialAlerts
         string world = string.IsNullOrEmpty(ask.World.WorldName?.Value) ? ask.World.Name : ask.World.WorldName!.Value;
         var entry = new SocialEntry
         {
-            Key = "a.ask." + ask.Key, AccountId = ask.AccountId, Name = ask.Name, NameInk = PeopleFormat.NameColor(ask.NameColor), Hash = ask.AvatarHash,
-            Moving = ask.AnimatedPictures, Ref = ask.Key, Mode = Engine.Current?.Social?.FindFriend(ask.AccountId)?.Presence?.Mode,
+            Key = "a.ask." + ask.Key,
+            AccountId = ask.AccountId,
+            Name = ask.Name,
+            NameInk = PeopleFormat.NameColor(ask.NameColor),
+            Hash = ask.AvatarHash,
+            Moving = ask.AnimatedPictures,
+            Ref = ask.Key,
+            Mode = Engine.Current?.Social?.FindFriend(ask.AccountId)?.Presence?.Mode,
             Line = (ask.Working ? ask.PassesOn ? JoinAskLocale.RowWithHost : JoinAskLocale.RowInviting
                 : !string.IsNullOrEmpty(ask.FriendName) ? JoinAskLocale.RowGuest(ask.FriendName, world) : JoinAskLocale.RowFriend(world)).Resolve(),
         };

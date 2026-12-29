@@ -21,5 +21,6 @@ public readonly record struct FavouriteItem(string Id, string Hash, string Name,
 
     public InventoryEntry ToEntry()
         => new(Id, Name, IsWorld ? InventoryEntryKind.World : InventoryEntryKind.Item, DateTime.MinValue, 0, 0,
-            ItemKind, Hash, null, Folder ?? Inventory.Root, null) { OwnerId = Owner };
+            ItemKind, Hash, null, Folder ?? Inventory.Root, null)
+        { OwnerId = Owner };
 }

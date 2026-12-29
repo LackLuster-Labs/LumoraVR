@@ -1402,8 +1402,11 @@ public sealed class ScriptGraphView
             float head = (float)t * 1.28f;
             _streaks.Add(_curves[wire] with
             {
-                Start = head - 0.28f, End = head, Pulse = true,
-                FromColor = ScriptEditorStyle.Signal, ToColor = ScriptEditorStyle.Signal,
+                Start = head - 0.28f,
+                End = head,
+                Pulse = true,
+                FromColor = ScriptEditorStyle.Signal,
+                ToColor = ScriptEditorStyle.Signal,
             });
         }
 

@@ -137,8 +137,15 @@ public sealed partial class UnityVrcPlan
 
     private static readonly Dictionary<string, float> Builtin = new(StringComparer.Ordinal)
     {
-        ["Grounded"] = 1f, ["Upright"] = 1f, ["VRMode"] = 1f, ["TrackingType"] = 3f, ["ScaleFactor"] = 1f,
-        ["ScaleFactorInverse"] = 1f, ["EyeHeightAsMeters"] = 1.5f, ["EyeHeightAsPercent"] = 0.27f, ["AvatarVersion"] = 3f,
+        ["Grounded"] = 1f,
+        ["Upright"] = 1f,
+        ["VRMode"] = 1f,
+        ["TrackingType"] = 3f,
+        ["ScaleFactor"] = 1f,
+        ["ScaleFactorInverse"] = 1f,
+        ["EyeHeightAsMeters"] = 1.5f,
+        ["EyeHeightAsPercent"] = 0.27f,
+        ["AvatarVersion"] = 3f,
         ["IsAnimatorEnabled"] = 1f,
     };
 
@@ -389,8 +396,16 @@ public sealed partial class UnityVrcPlan
 
         var entry = new Switch
         {
-            Path = path, DefaultOn = defaultOn, Group = isInt ? "param:" + parameter : "", Parameter = parameter, OnValue = on, OffValue = off,
-            Momentary = momentary, Saved = Info(parameter)?.Saved ?? true, Icon = control.Icon, Live = _referenced.Contains(parameter),
+            Path = path,
+            DefaultOn = defaultOn,
+            Group = isInt ? "param:" + parameter : "",
+            Parameter = parameter,
+            OnValue = on,
+            OffValue = off,
+            Momentary = momentary,
+            Saved = Info(parameter)?.Saved ?? true,
+            Icon = control.Icon,
+            Live = _referenced.Contains(parameter),
         };
         foreach (var layer in _layers)
         {
@@ -444,8 +459,13 @@ public sealed partial class UnityVrcPlan
         }
         var entry = new Slider
         {
-            Path = path, Parameter = parameter, Default = initial, Body = live && layers.Count == 0, Saved = Info(parameter)?.Saved ?? true,
-            Icon = control.Icon, Live = live,
+            Path = path,
+            Parameter = parameter,
+            Default = initial,
+            Body = live && layers.Count == 0,
+            Saved = Info(parameter)?.Saved ?? true,
+            Icon = control.Icon,
+            Live = live,
         };
         if (!string.IsNullOrEmpty(control.Parameter) && control.Parameter != parameter && Reads(control.Parameter))
         {
@@ -676,50 +696,50 @@ public sealed partial class UnityVrcPlan
         switch (tree.Type)
         {
             case 0:
-            {
-                // 1D = mix the two children either side of the value
-                float v = values.GetValueOrDefault(tree.Parameter);
-                var order = Enumerable.Range(0, tree.Children.Count).OrderBy(i => tree.Children[i].Threshold).ToList();
-                if (v <= tree.Children[order[0]].Threshold)
-                    return Child(order[0]);
-                for (int k = 0; k < order.Count - 1; k++)
                 {
-                    float a = tree.Children[order[k]].Threshold, b = tree.Children[order[k + 1]].Threshold;
-                    if (v <= b)
-                        return UnityPose.Blend(Child(order[k]), Child(order[k + 1]), b > a ? (v - a) / (b - a) : 1f);
+                    // 1D = mix the two children either side of the value
+                    float v = values.GetValueOrDefault(tree.Parameter);
+                    var order = Enumerable.Range(0, tree.Children.Count).OrderBy(i => tree.Children[i].Threshold).ToList();
+                    if (v <= tree.Children[order[0]].Threshold)
+                        return Child(order[0]);
+                    for (int k = 0; k < order.Count - 1; k++)
+                    {
+                        float a = tree.Children[order[k]].Threshold, b = tree.Children[order[k + 1]].Threshold;
+                        if (v <= b)
+                            return UnityPose.Blend(Child(order[k]), Child(order[k + 1]), b > a ? (v - a) / (b - a) : 1f);
+                    }
+                    return Child(order[^1]);
                 }
-                return Child(order[^1]);
-            }
             case 4:
-            {
-                // direct = each child weighted by its own param, settled values are 0 or 1
-                for (int i = 0; i < tree.Children.Count; i++)
                 {
-                    if (values.GetValueOrDefault(tree.Children[i].DirectParameter) > 0.5f)
-                        pose.Merge(Child(i));
+                    // direct = each child weighted by its own param, settled values are 0 or 1
+                    for (int i = 0; i < tree.Children.Count; i++)
+                    {
+                        if (values.GetValueOrDefault(tree.Children[i].DirectParameter) > 0.5f)
+                            pose.Merge(Child(i));
+                    }
+                    return pose;
                 }
-                return pose;
-            }
             case 1:
             case 2:
             case 3:
-            {
-                // 2D = gradient band weights over child positions, only children with a share get mixed
-                // just taking the first child shoves a face puppets first expression like puffed cheeks or a snarl
-                // into the rest pose
-                float x = values.GetValueOrDefault(tree.Parameter), y = values.GetValueOrDefault(tree.ParameterY);
-                var weights = BandWeights(tree, x, y);
-                float total = 0f;
-                UnityPose? mixed = null;
-                for (int i = 0; i < weights.Length; i++)
                 {
-                    if (weights[i] < 1e-4f)
-                        continue;
-                    total += weights[i];
-                    mixed = mixed == null ? Child(i) : UnityPose.Blend(mixed, Child(i), weights[i] / total);
+                    // 2D = gradient band weights over child positions, only children with a share get mixed
+                    // just taking the first child shoves a face puppets first expression like puffed cheeks or a snarl
+                    // into the rest pose
+                    float x = values.GetValueOrDefault(tree.Parameter), y = values.GetValueOrDefault(tree.ParameterY);
+                    var weights = BandWeights(tree, x, y);
+                    float total = 0f;
+                    UnityPose? mixed = null;
+                    for (int i = 0; i < weights.Length; i++)
+                    {
+                        if (weights[i] < 1e-4f)
+                            continue;
+                        total += weights[i];
+                        mixed = mixed == null ? Child(i) : UnityPose.Blend(mixed, Child(i), weights[i] / total);
+                    }
+                    return mixed ?? pose;
                 }
-                return mixed ?? pose;
-            }
             default:
                 Skip("blend trees of an unknown kind");
                 return pose;

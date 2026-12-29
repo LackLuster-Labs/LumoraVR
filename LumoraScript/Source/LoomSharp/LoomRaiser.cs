@@ -981,18 +981,18 @@ internal sealed class LoomRaiser
             case GraphValueKind.Number when Math.Floor(value.Number) == value.Number && Math.Abs(value.Number) < 1000 && value.Number >= 0:
                 return ((long)value.Number).ToString(System.Globalization.CultureInfo.InvariantCulture);
             case GraphValueKind.Numbers:
-            {
-                int axis = -1;
-                for (int i = 0; i < value.Numbers.Length; i++)
                 {
-                    if (value.Numbers[i] == 0)
-                        continue;
-                    if (value.Numbers[i] != 1 || axis >= 0 || i > 3)
-                        return null;
-                    axis = i;
+                    int axis = -1;
+                    for (int i = 0; i < value.Numbers.Length; i++)
+                    {
+                        if (value.Numbers[i] == 0)
+                            continue;
+                        if (value.Numbers[i] != 1 || axis >= 0 || i > 3)
+                            return null;
+                        axis = i;
+                    }
+                    return axis < 0 ? null : "xyzw"[axis].ToString();
                 }
-                return axis < 0 ? null : "xyzw"[axis].ToString();
-            }
             case GraphValueKind.Binding when value.Binding < _graph.Bindings.Count:
                 return BindingSymbol(value.Binding);
         }
@@ -1335,43 +1335,43 @@ internal sealed class LoomRaiser
         switch (tree.Kind)
         {
             case Root.On:
-            {
-                var call = Tag(new LoomCall { Name = head.Node.Type, Signature = Signature(head) }, head);
-                Arguments(head, call.Arguments, null);
-                return Noted(new LoomEventItem { Call = call, Alias = head.Referenced ? SymbolOf(head) : null, Body = Body(tree.Body, null, null) }, head);
-            }
+                {
+                    var call = Tag(new LoomCall { Name = head.Node.Type, Signature = Signature(head) }, head);
+                    Arguments(head, call.Arguments, null);
+                    return Noted(new LoomEventItem { Call = call, Alias = head.Referenced ? SymbolOf(head) : null, Body = Body(tree.Body, null, null) }, head);
+                }
             case Root.Func:
-            {
-                var item = Noted(Tag(new LoomFunctionItem(), head), head);
-                var symbol = SymbolOf(head);
-                if (head.Node.Values.TryGetValue("name", out var name))
                 {
-                    item.Name = name.String;
-                    item.Alias = symbol == name.String ? null : symbol;
+                    var item = Noted(Tag(new LoomFunctionItem(), head), head);
+                    var symbol = SymbolOf(head);
+                    if (head.Node.Values.TryGetValue("name", out var name))
+                    {
+                        item.Name = name.String;
+                        item.Alias = symbol == name.String ? null : symbol;
+                    }
+                    else
+                    {
+                        item.Alias = symbol;
+                    }
+                    if (!string.IsNullOrEmpty(head.Node.Signature) && FunctionSignature.TryParse(head.Node.Signature, out var signature, out _))
+                    {
+                        item.Parameters = signature!.Inputs.Select(p => new LoomParameter { Type = p.Type.Name, Name = p.Name }).ToList();
+                        item.Results.AddRange(signature.Outputs.Select(p => new LoomParameter { Type = p.Type.Name, Name = p.Name }));
+                    }
+                    item.Body = Body(tree.Body, item, head);
+                    return item;
                 }
-                else
-                {
-                    item.Alias = symbol;
-                }
-                if (!string.IsNullOrEmpty(head.Node.Signature) && FunctionSignature.TryParse(head.Node.Signature, out var signature, out _))
-                {
-                    item.Parameters = signature!.Inputs.Select(p => new LoomParameter { Type = p.Type.Name, Name = p.Name }).ToList();
-                    item.Results.AddRange(signature.Outputs.Select(p => new LoomParameter { Type = p.Type.Name, Name = p.Name }));
-                }
-                item.Body = Body(tree.Body, item, head);
-                return item;
-            }
             default:
-            {
-                // nothing flows into an unreached one, so its head is named like any statement if anything reads it
-                var chain = Noted(new LoomChainItem(), head);
-                if (tree.Kind == Root.Chain)
-                    chain.Label = SymbolOf(head);
-                _chainHead = head.Index;
-                chain.Body = Body(tree.Body, null, null, chain.Label != null ? head.Index : -1);
-                _chainHead = -1;
-                return chain;
-            }
+                {
+                    // nothing flows into an unreached one, so its head is named like any statement if anything reads it
+                    var chain = Noted(new LoomChainItem(), head);
+                    if (tree.Kind == Root.Chain)
+                        chain.Label = SymbolOf(head);
+                    _chainHead = head.Index;
+                    chain.Body = Body(tree.Body, null, null, chain.Label != null ? head.Index : -1);
+                    _chainHead = -1;
+                    return chain;
+                }
         }
     }
 
