@@ -30,7 +30,8 @@ internal sealed class PulseRun
             {
                 _finished = true;
             }
-        }) { IsBackground = true, Name = name };
+        })
+        { IsBackground = true, Name = name };
         _thread.Start();
     }
 

@@ -729,24 +729,24 @@ public sealed partial class PackageScriptLowerer
             case LoomCall call when call.Name.Length > 0 && char.IsAsciiLetterLower(call.Name[0]):
                 return Helper(call, b, c);
             case LoomCall call:
-            {
-                var copy = new LoomCall { Name = call.Name, Signature = call.Signature == "T" ? b.Generic?.Loom : call.Signature };
-                foreach (var argument in call.Arguments)
                 {
-                    if (argument.Value is LoomNameExpression { IsNodeId: false } bare && IsArgumentName(bare.Name) && Bound(bare.Name, b) == null)
-                        continue;
-                    var value = argument.Value == null ? null : Instantiate(argument.Value, b, c);
-                    copy.Arguments.Add(new LoomArgument { Name = argument.Name, Value = value });
+                    var copy = new LoomCall { Name = call.Name, Signature = call.Signature == "T" ? b.Generic?.Loom : call.Signature };
+                    foreach (var argument in call.Arguments)
+                    {
+                        if (argument.Value is LoomNameExpression { IsNodeId: false } bare && IsArgumentName(bare.Name) && Bound(bare.Name, b) == null)
+                            continue;
+                        var value = argument.Value == null ? null : Instantiate(argument.Value, b, c);
+                        copy.Arguments.Add(new LoomArgument { Name = argument.Name, Value = value });
+                    }
+                    return copy;
                 }
-                return copy;
-            }
             case LoomOperator op:
-            {
-                var copy = new LoomOperator { Op = op.Op, Parenthesized = op.Parenthesized };
-                foreach (var operand in op.Operands)
-                    copy.Operands.Add(Instantiate(operand, b, c));
-                return copy;
-            }
+                {
+                    var copy = new LoomOperator { Op = op.Op, Parenthesized = op.Parenthesized };
+                    foreach (var operand in op.Operands)
+                        copy.Operands.Add(Instantiate(operand, b, c));
+                    return copy;
+                }
         }
         throw new PackageScriptException(0, "a mapping holds something it cannot copy");
     }
@@ -833,36 +833,36 @@ public sealed partial class PackageScriptLowerer
             case "buttonUp":
                 return InputByName(call.Name, call.Arguments.Count == 1 && call.Arguments[0].Value is LoomNameExpression { IsNodeId: false } axisName ? BoundVal(axisName.Name, b) : null, c);
             case "inverseQ":
-            {
-                var split = Share(Node("SplitRotation", "floatQ", ("rotation", Arg(0))), "rotation");
-                return Node("MakeRotation", "float,float,float,float", ("x", Node("Negate", "float", ("value", Port(split, "x")))),
-                    ("y", Node("Negate", "float", ("value", Port(split, "y")))), ("z", Node("Negate", "float", ("value", Port(split, "z")))), ("w", Port(split, "w")));
-            }
+                {
+                    var split = Share(Node("SplitRotation", "floatQ", ("rotation", Arg(0))), "rotation");
+                    return Node("MakeRotation", "float,float,float,float", ("x", Node("Negate", "float", ("value", Port(split, "x")))),
+                        ("y", Node("Negate", "float", ("value", Port(split, "y")))), ("z", Node("Negate", "float", ("value", Port(split, "z")))), ("w", Port(split, "w")));
+                }
             case "text":
             case "notNull":
             case "enumName":
-            {
-                var held = call.Arguments.Count == 1 && call.Arguments[0].Value is LoomNameExpression { IsNodeId: false } argument ? BoundVal(argument.Name, b) : null;
-                if (held == null)
-                    throw new PackageScriptException(0, $"{call.Name} takes one argument by name");
-                switch (call.Name)
                 {
-                    case "text":
-                        return ToText(held, null, c, 0);
-                    case "notNull":
-                        return Truth(held, c, 0).Expr!;
-                    default:
-                        if (held.Expr is LoomLiteral { Kind: LoomLiteralKind.Number } number && held.Type.EnumValues != null)
-                        {
-                            foreach (var (key, value) in held.Type.EnumValues)
+                    var held = call.Arguments.Count == 1 && call.Arguments[0].Value is LoomNameExpression { IsNodeId: false } argument ? BoundVal(argument.Name, b) : null;
+                    if (held == null)
+                        throw new PackageScriptException(0, $"{call.Name} takes one argument by name");
+                    switch (call.Name)
+                    {
+                        case "text":
+                            return ToText(held, null, c, 0);
+                        case "notNull":
+                            return Truth(held, c, 0).Expr!;
+                        default:
+                            if (held.Expr is LoomLiteral { Kind: LoomLiteralKind.Number } number && held.Type.EnumValues != null)
                             {
-                                if (value == (int)number.Number)
-                                    return Lit(key);
+                                foreach (var (key, value) in held.Type.EnumValues)
+                                {
+                                    if (value == (int)number.Number)
+                                        return Lit(key);
+                                }
                             }
-                        }
-                        throw new PackageScriptException(0, "an enum named here has to be written out");
+                            throw new PackageScriptException(0, "an enum named here has to be written out");
+                    }
                 }
-            }
             case "tracking":
                 return Tracking(Arg(0), Arg(1));
             case "owner":
@@ -873,47 +873,47 @@ public sealed partial class PackageScriptLowerer
                 return Keep(Arg(0));
             case "pointsOut":
             case "dirsOut":
-            {
-                // every point or direction of a list carried out across the mirror and root, into a list of its own
-                var source = Arg(0);
-                var made = Hoist(Node("NewList", "float3"), "list", c, "converted");
-                var alias = Temp("each");
-                var each = new LoomNodeStatement { Keyword = "foreach", Call = KeywordCall("foreach", ("list", source)), Alias = alias, Main = new LoomBlock() };
-                each.Call.Signature = "float3";
-                var item = Port(new LoomNameExpression { Name = alias }, "item");
-                var converted = call.Name == "pointsOut"
-                    ? Mirror(Port(Node("ConvertPoint", "slot,slot,float3", ("to", Root()), ("point", item)), "converted"))
-                    : Mirror(Port(Node("ConvertDirection", "slot,slot,float3", ("to", Root()), ("direction", item)), "converted"));
-                each.Main.Statements.Add(new LoomNodeStatement { Call = Node("ListAdd", "float3", ("list", made), ("item", converted)) });
-                c.Emit(each);
-                return made;
-            }
+                {
+                    // every point or direction of a list carried out across the mirror and root, into a list of its own
+                    var source = Arg(0);
+                    var made = Hoist(Node("NewList", "float3"), "list", c, "converted");
+                    var alias = Temp("each");
+                    var each = new LoomNodeStatement { Keyword = "foreach", Call = KeywordCall("foreach", ("list", source)), Alias = alias, Main = new LoomBlock() };
+                    each.Call.Signature = "float3";
+                    var item = Port(new LoomNameExpression { Name = alias }, "item");
+                    var converted = call.Name == "pointsOut"
+                        ? Mirror(Port(Node("ConvertPoint", "slot,slot,float3", ("to", Root()), ("point", item)), "converted"))
+                        : Mirror(Port(Node("ConvertDirection", "slot,slot,float3", ("to", Root()), ("direction", item)), "converted"));
+                    each.Main.Statements.Add(new LoomNodeStatement { Call = Node("ListAdd", "float3", ("list", made), ("item", converted)) });
+                    c.Emit(each);
+                    return made;
+                }
             case "bone":
-            {
-                // a bone written out is that body node, one worked out as the script runs has no node to name it
-                var held = call.Arguments.Count == 1 && call.Arguments[0].Value is LoomNameExpression { IsNodeId: false } argument ? BoundVal(argument.Name, b) : null;
-                if (held?.Expr is LoomLiteral { Kind: LoomLiteralKind.Number } number && PackageScriptBones.NodeOf((int)number.Number) is { } node)
-                    return Lit(node);
-                _report.CallsReal--;
-                _report.Placeholder(PackageScriptReason.Player, "Player bone worked out as it runs");
-                return Port(new LoomNameExpression { Name = Placeholder("Player bone", new List<(string, LoomExpression?)> { ("bone", held?.Expr) }, c) }, "result");
-            }
+                {
+                    // a bone written out is that body node, one worked out as the script runs has no node to name it
+                    var held = call.Arguments.Count == 1 && call.Arguments[0].Value is LoomNameExpression { IsNodeId: false } argument ? BoundVal(argument.Name, b) : null;
+                    if (held?.Expr is LoomLiteral { Kind: LoomLiteralKind.Number } number && PackageScriptBones.NodeOf((int)number.Number) is { } node)
+                        return Lit(node);
+                    _report.CallsReal--;
+                    _report.Placeholder(PackageScriptReason.Player, "Player bone worked out as it runs");
+                    return Port(new LoomNameExpression { Name = Placeholder("Player bone", new List<(string, LoomExpression?)> { ("bone", held?.Expr) }, c) }, "result");
+                }
             case "formatted":
-            {
-                var held = call.Arguments.Count == 2 && call.Arguments[0].Value is LoomNameExpression { IsNodeId: false } number ? BoundVal(number.Name, b) : null;
-                var format = call.Arguments.Count == 2 && call.Arguments[1].Value is LoomNameExpression { IsNodeId: false } spec ? BoundVal(spec.Name, b) : null;
-                if (held == null)
-                    throw new PackageScriptException(0, "a format has to be written out");
-                // a format held in a field is only known as the script runs, the number is written in full then
-                return ToText(held, format?.Expr is LoomLiteral { Kind: LoomLiteralKind.String } written ? written.Text : null, c, 0);
-            }
+                {
+                    var held = call.Arguments.Count == 2 && call.Arguments[0].Value is LoomNameExpression { IsNodeId: false } number ? BoundVal(number.Name, b) : null;
+                    var format = call.Arguments.Count == 2 && call.Arguments[1].Value is LoomNameExpression { IsNodeId: false } spec ? BoundVal(spec.Name, b) : null;
+                    if (held == null)
+                        throw new PackageScriptException(0, "a format has to be written out");
+                    // a format held in a field is only known as the script runs, the number is written in full then
+                    return ToText(held, format?.Expr is LoomLiteral { Kind: LoomLiteralKind.String } written ? written.Text : null, c, 0);
+                }
             case "parts":
-            {
-                var marker = new LoomCall { Name = "parts" };
-                foreach (var argument in call.Arguments)
-                    marker.Arguments.Add(new LoomArgument { Name = argument.Name, Value = argument.Value == null ? null : Instantiate(argument.Value, b, c) });
-                return marker;
-            }
+                {
+                    var marker = new LoomCall { Name = "parts" };
+                    foreach (var argument in call.Arguments)
+                        marker.Arguments.Add(new LoomArgument { Name = argument.Name, Value = argument.Value == null ? null : Instantiate(argument.Value, b, c) });
+                    return marker;
+                }
         }
         throw new PackageScriptException(0, $"a mapping calls {call.Name}, which is no helper");
     }
@@ -941,15 +941,15 @@ public sealed partial class PackageScriptLowerer
             {
                 case 1:
                 case 2:
-                {
-                    var hand = Share(Node("UserTrackedSlot", "user,bodyNode", ("user", user), ("node", Lit(which == 1 ? "LeftHand" : "RightHand"))), "hand");
-                    return (PointOut(Node("SlotPosition", "slot", ("slot", hand))), RotOut(Node("SlotRotation", "slot", ("slot", hand))));
-                }
+                    {
+                        var hand = Share(Node("UserTrackedSlot", "user,bodyNode", ("user", user), ("node", Lit(which == 1 ? "LeftHand" : "RightHand"))), "hand");
+                        return (PointOut(Node("SlotPosition", "slot", ("slot", hand))), RotOut(Node("SlotRotation", "slot", ("slot", hand))));
+                    }
                 case 3:
-                {
-                    var body = Share(Node("UserBodyRoot", "user", ("user", user)), "body");
-                    return (PointOut(Node("SlotPosition", "slot", ("slot", body))), RotOut(Node("SlotRotation", "slot", ("slot", body))));
-                }
+                    {
+                        var body = Share(Node("UserBodyRoot", "user", ("user", user)), "body");
+                        return (PointOut(Node("SlotPosition", "slot", ("slot", body))), RotOut(Node("SlotRotation", "slot", ("slot", body))));
+                    }
                 default:
                     return (PointOut(Node("HeadPosition", "user", ("user", user))), RotOut(Node("HeadOrientation", "user", ("user", user))));
             }
@@ -1168,42 +1168,42 @@ public sealed partial class PackageScriptLowerer
                 case PackageScriptExpressionKind.Unary when e.Text is "++" or "--":
                     return true;
                 case PackageScriptExpressionKind.Invoke:
-                {
-                    if (e.Arguments.Any(a => a.Modifier is "out" or "ref"))
-                        return true;
-                    var name = e.Target!.Kind is PackageScriptExpressionKind.Name or PackageScriptExpressionKind.Member ? e.Target.Text : string.Empty;
-                    bool own = e.Target.Kind == PackageScriptExpressionKind.Name || e.Target.Target?.Kind is PackageScriptExpressionKind.This or PackageScriptExpressionKind.Base;
-                    if (own)
                     {
-                        var methods = _functions.Values.Where(f => f.Kind == "method" && f.Member.Name == name).ToList();
-                        if (methods.Count > 0)
-                        {
-                            foreach (var f in methods)
-                            {
-                                if (!f.Lowered)
-                                    LowerFunctionNested(f);
-                                if (f.Pure != true)
-                                    return true;
-                            }
-                            break;
-                        }
-                    }
-                    if (ActionNames().Contains(name))
-                        return true;
-                    break;
-                }
-                case PackageScriptExpressionKind.Name when _class.Property(e.Text) is { } property:
-                {
-                    var getter = FunctionOf(property, "get");
-                    if (getter != null)
-                    {
-                        if (!getter.Lowered)
-                            LowerFunctionNested(getter);
-                        if (getter.Pure != true)
+                        if (e.Arguments.Any(a => a.Modifier is "out" or "ref"))
                             return true;
+                        var name = e.Target!.Kind is PackageScriptExpressionKind.Name or PackageScriptExpressionKind.Member ? e.Target.Text : string.Empty;
+                        bool own = e.Target.Kind == PackageScriptExpressionKind.Name || e.Target.Target?.Kind is PackageScriptExpressionKind.This or PackageScriptExpressionKind.Base;
+                        if (own)
+                        {
+                            var methods = _functions.Values.Where(f => f.Kind == "method" && f.Member.Name == name).ToList();
+                            if (methods.Count > 0)
+                            {
+                                foreach (var f in methods)
+                                {
+                                    if (!f.Lowered)
+                                        LowerFunctionNested(f);
+                                    if (f.Pure != true)
+                                        return true;
+                                }
+                                break;
+                            }
+                        }
+                        if (ActionNames().Contains(name))
+                            return true;
+                        break;
                     }
-                    break;
-                }
+                case PackageScriptExpressionKind.Name when _class.Property(e.Text) is { } property:
+                    {
+                        var getter = FunctionOf(property, "get");
+                        if (getter != null)
+                        {
+                            if (!getter.Lowered)
+                                LowerFunctionNested(getter);
+                            if (getter.Pure != true)
+                                return true;
+                        }
+                        break;
+                    }
             }
             foreach (var child in PackageScriptWalk.Children(e))
                 stack.Push(child);

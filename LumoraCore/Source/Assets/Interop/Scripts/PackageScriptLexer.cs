@@ -393,14 +393,14 @@ public sealed class PackageScriptLexer
             case '\'': return "'";
             case 'u':
             case 'x':
-            {
-                int start = _at;
-                while (_at < _text.Length && _at - start < 4 && char.IsAsciiHexDigit(_text[_at]))
-                    _at++;
-                if (_at == start)
-                    throw new PackageScriptException(line, "an escape needs hex digits");
-                return ((char)int.Parse(_text[start.._at], NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString();
-            }
+                {
+                    int start = _at;
+                    while (_at < _text.Length && _at - start < 4 && char.IsAsciiHexDigit(_text[_at]))
+                        _at++;
+                    if (_at == start)
+                        throw new PackageScriptException(line, "an escape needs hex digits");
+                    return ((char)int.Parse(_text[start.._at], NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString();
+                }
             default:
                 throw new PackageScriptException(line, $"'\\{e}' is not an escape");
         }
@@ -425,29 +425,29 @@ public sealed class PackageScriptLexer
         switch (word)
         {
             case "if":
-            {
-                bool outer = Live;
-                bool on = outer && Condition(rest);
-                _conditions.Push((on, on, outer));
-                break;
-            }
+                {
+                    bool outer = Live;
+                    bool on = outer && Condition(rest);
+                    _conditions.Push((on, on, outer));
+                    break;
+                }
             case "elif":
-            {
-                if (_conditions.Count == 0)
-                    throw new PackageScriptException(_line, "#elif with no #if");
-                var (_, taken, outer) = _conditions.Pop();
-                bool on = outer && !taken && Condition(rest);
-                _conditions.Push((on, taken || on, outer));
-                break;
-            }
+                {
+                    if (_conditions.Count == 0)
+                        throw new PackageScriptException(_line, "#elif with no #if");
+                    var (_, taken, outer) = _conditions.Pop();
+                    bool on = outer && !taken && Condition(rest);
+                    _conditions.Push((on, taken || on, outer));
+                    break;
+                }
             case "else":
-            {
-                if (_conditions.Count == 0)
-                    throw new PackageScriptException(_line, "#else with no #if");
-                var (_, taken, outer) = _conditions.Pop();
-                _conditions.Push((outer && !taken, true, outer));
-                break;
-            }
+                {
+                    if (_conditions.Count == 0)
+                        throw new PackageScriptException(_line, "#else with no #if");
+                    var (_, taken, outer) = _conditions.Pop();
+                    _conditions.Push((outer && !taken, true, outer));
+                    break;
+                }
             case "endif":
                 if (_conditions.Count == 0)
                     throw new PackageScriptException(_line, "#endif with no #if");

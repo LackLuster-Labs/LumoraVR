@@ -104,16 +104,16 @@ internal sealed class ScriptPortTip
             case ScriptCardHandleKind.FlowInput:
                 return Headed(text, spot.Port, FlowLabel.Resolve()).ToString();
             case ScriptCardHandleKind.FlowOutput:
-            {
-                var next = node.FindExit(spot.Port) is { Node.Target: { IsDestroyed: false } to } ? to : null;
-                if (spot.Wire)
-                    text.Append(node.Title).Append('.').Append(spot.Port).Append(" > ").Append(next?.Title).Append('\n').Append(FlowLabel.Resolve());
-                else
-                    Headed(text, spot.Port, FlowLabel.Resolve());
-                if (RunsOf(node, spot.Port) is { } runs)
-                    text.Append('\n').Append(RunsLabel.WithArgs(runs).Resolve());
-                return text.ToString();
-            }
+                {
+                    var next = node.FindExit(spot.Port) is { Node.Target: { IsDestroyed: false } to } ? to : null;
+                    if (spot.Wire)
+                        text.Append(node.Title).Append('.').Append(spot.Port).Append(" > ").Append(next?.Title).Append('\n').Append(FlowLabel.Resolve());
+                    else
+                        Headed(text, spot.Port, FlowLabel.Resolve());
+                    if (RunsOf(node, spot.Port) is { } runs)
+                        text.Append('\n').Append(RunsLabel.WithArgs(runs).Resolve());
+                    return text.ToString();
+                }
             case ScriptCardHandleKind.Variable:
                 return Headed(text, spot.Port, node.FindValue(spot.Port)?.Reference.Target is { IsDestroyed: false } target
                     ? NameOf(target) : "Loom.Card.None".AsLocale("none").Resolve()).ToString();
@@ -122,25 +122,25 @@ internal sealed class ScriptPortTip
                 Valued(text, ValueOut(node, spot.Port));
                 return text.ToString();
             case ScriptCardHandleKind.DataInput:
-            {
-                string type = TypeOf(node, spot.Port, output: false);
-                var wire = node.FindInput(spot.Port);
-                var from = wire?.Node.Target is { IsDestroyed: false } source ? source : null;
-                if (spot.Wire)
-                    text.Append(from?.Title).Append('.').Append(wire?.NodePort.Value).Append(" > ").Append(node.Title).Append('.').Append(spot.Port)
-                        .Append('\n').Append(type);
-                else
-                    Headed(text, spot.Port, type);
-                if (from == null)
                 {
-                    Valued(text, Typed(node, spot.Port));
+                    string type = TypeOf(node, spot.Port, output: false);
+                    var wire = node.FindInput(spot.Port);
+                    var from = wire?.Node.Target is { IsDestroyed: false } source ? source : null;
+                    if (spot.Wire)
+                        text.Append(from?.Title).Append('.').Append(wire?.NodePort.Value).Append(" > ").Append(node.Title).Append('.').Append(spot.Port)
+                            .Append('\n').Append(type);
+                    else
+                        Headed(text, spot.Port, type);
+                    if (from == null)
+                    {
+                        Valued(text, Typed(node, spot.Port));
+                        return text.ToString();
+                    }
+                    if (!spot.Wire)
+                        text.Append('\n').Append(FromLabel.WithArgs(from.Title + "." + wire!.NodePort.Value).Resolve());
+                    Valued(text, ValueOut(from, wire!.NodePort.Value ?? string.Empty) ?? ShownBy(node));
                     return text.ToString();
                 }
-                if (!spot.Wire)
-                    text.Append('\n').Append(FromLabel.WithArgs(from.Title + "." + wire!.NodePort.Value).Resolve());
-                Valued(text, ValueOut(from, wire!.NodePort.Value ?? string.Empty) ?? ShownBy(node));
-                return text.ToString();
-            }
         }
         return null;
     }

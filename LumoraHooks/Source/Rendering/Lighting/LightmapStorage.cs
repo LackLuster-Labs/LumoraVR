@@ -461,7 +461,8 @@ internal static partial class LightmapStorage
                 Flag = Word(GD.VarToBytes(true), 8);
                 var sample = new GDict
                 {
-                    ["version"] = 2, ["directional"] = true,
+                    ["version"] = 2,
+                    ["directional"] = true,
                     ["light"] = new GArray { new GDict { ["w"] = 4, ["format"] = "bc6h", ["pixels"] = new byte[] { 1, 2, 3, 4, 5 } } },
                     ["probes"] = new GDict { ["sh"] = new[] { new Color(1f, 2f, 3f) }, ["bounds"] = new Aabb(Vector3.One, Vector3.One) },
                 };
@@ -648,8 +649,10 @@ internal static partial class LightmapStorage
     {
         var light = compress ? WholeLayers(data.GetLightmapTextures(), true, progress, stop, seen) : null;
         compressed = light != null;
-        var doc = new GDict {
-            ["version"] = compressed ? 2 : 1, ["directional"] = data.IsUsingSphericalHarmonics(),
+        var doc = new GDict
+        {
+            ["version"] = compressed ? 2 : 1,
+            ["directional"] = data.IsUsingSphericalHarmonics(),
             ["light"] = light ?? WholeLayers(data.GetLightmapTextures(), false, progress, stop, seen)!,
             ["mask"] = WholeMasks(data.GetShadowmaskTextures(), stop),
             ["probes"] = data.Call("_get_probe_data")

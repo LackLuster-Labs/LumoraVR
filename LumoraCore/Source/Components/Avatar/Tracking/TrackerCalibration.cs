@@ -1027,8 +1027,14 @@ public sealed class TrackerCalibration : Component
         guide.Slot.GlobalPosition = at;
         var controller = AddBall("Controller " + side, ControllerRadius * scale, Dim(fill));
         controller.Slot.ActiveSelf.Value = false;
-        _hands.Add(new HandGuide { Side = side, Bone = bone, Guide = guide, Controller = controller,
-            BoneOffset = bone.GlobalPointToLocal(at) });
+        _hands.Add(new HandGuide
+        {
+            Side = side,
+            Bone = bone,
+            Guide = guide,
+            Controller = controller,
+            BoneOffset = bone.GlobalPointToLocal(at)
+        });
     }
 
     private float GuideRadius(Slot bone, float scale)
@@ -1431,8 +1437,12 @@ public sealed class TrackerCalibration : Component
         {
             int joint = _matcher.JointFor(t);
             if (joint >= 0)
-                _pairs.Add(new Pairing { Tracker = t, Joint = joint,
-                    Distance = float3.Distance(_samples[t].Position, _joints[joint].Position) });
+                _pairs.Add(new Pairing
+                {
+                    Tracker = t,
+                    Joint = joint,
+                    Distance = float3.Distance(_samples[t].Position, _joints[joint].Position)
+                });
         }
     }
 

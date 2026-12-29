@@ -82,105 +82,108 @@ public sealed partial class PackageScriptLowerer
         switch (target.Kind)
         {
             case PackageScriptExpressionKind.Name:
-            {
-                if (c.Lookup(target.Text) is { } local)
                 {
-                    if (local.Parts != null)
+                    if (c.Lookup(target.Text) is { } local)
                     {
-                        Store(local, value, c, line);
-                        return;
-                    }
-                    if (local.Alias == null)
-                    {
-                        // a name that reads a placeholder, written: the write has nothing to land in
-                        if (local.Type.Kind == PackageScriptTypeKind.Unknown)
+                        if (local.Parts != null)
                         {
-                            Unknowable("Write " + target.Text, new List<(string, LoomExpression?)> { ("value", value.Expr) }, c);
+                            Store(local, value, c, line);
                             return;
                         }
-                        throw Fail(line, $"'{target.Text}' cannot be written here");
+                        if (local.Alias == null)
+                        {
+                            // a name that reads a placeholder, written: the write has nothing to land in
+                            if (local.Type.Kind == PackageScriptTypeKind.Unknown)
+                            {
+                                Unknowable("Write " + target.Text, new List<(string, LoomExpression?)> { ("value", value.Expr) }, c);
+                                return;
+                            }
+                            throw Fail(line, $"'{target.Text}' cannot be written here");
+                        }
+                        Store(local, Convert(value, local.Type, c, line), c, line);
+                        return;
                     }
-                    Store(local, Convert(value, local.Type, c, line), c, line);
+                    StoreMember(target.Text, value, c, line);
                     return;
                 }
-                StoreMember(target.Text, value, c, line);
-                return;
-            }
             case PackageScriptExpressionKind.Member:
-            {
-                var owner = target.Target!;
-                if (owner.Kind is PackageScriptExpressionKind.This or PackageScriptExpressionKind.Base)
                 {
-                    StoreMember(target.Text, value, c, line);
-                    return;
-                }
-                // one part of a struct a local holds part by part, colors.normalColor, written to that part alone
-                if (owner.Kind == PackageScriptExpressionKind.Name && c.Lookup(owner.Text) is { Parts: { } held } heldLocal && held.TryGetValue(target.Text, out var partAlias)
-                    && heldLocal.Type.Parts?.FirstOrDefault(p => p.Name == target.Text).Type is { } partLoom)
-                {
-                    var partValue = Convert(value, PartType(partLoom), c, line);
-                    c.Emit(Write(partAlias, partValue.Expr ?? DefaultLiteral(partValue.Type) ?? new LoomLiteral { Kind = LoomLiteralKind.Null }));
-                    return;
-                }
-                var container = Expression(owner, c, null);
-                if (container.Type.Kind is PackageScriptTypeKind.Unknown or PackageScriptTypeKind.Object)
-                {
-                    _topPlaceholder = true;
-                    Unknowable(container.Type.Name + "." + target.Text + " set", new List<(string, LoomExpression?)> { ("target", container.Expr), ("value", value.Expr) }, c);
-                    return;
-                }
-                if (container.StaticApi != null)
-                {
-                    ApiSet(container.StaticApi, null, target.Text, value, c, line, isStatic: true);
-                    return;
-                }
-                switch (container.Type.Kind)
-                {
-                    case PackageScriptTypeKind.Behaviour when !container.IsThis:
-                        OtherBehaviourWrite(container, target.Text, value, c, line);
-                        return;
-                    case PackageScriptTypeKind.Api when !container.Type.IsHandle:
+                    var owner = target.Target!;
+                    if (owner.Kind is PackageScriptExpressionKind.This or PackageScriptExpressionKind.Base)
                     {
-                        // a part of a vector or colour: the whole value again with that part changed, written back
-                        var rebuilt = ApiSet(container.Type.Api!, container, target.Text, value, c, line, isStatic: false);
-                        if (rebuilt != null)
-                            Store(owner, rebuilt, c, line);
+                        StoreMember(target.Text, value, c, line);
                         return;
                     }
-                    case PackageScriptTypeKind.Api:
-                        ApiSet(container.Type.Api!, container, target.Text, value, c, line, isStatic: false);
+                    // one part of a struct a local holds part by part, colors.normalColor, written to that part alone
+                    if (owner.Kind == PackageScriptExpressionKind.Name && c.Lookup(owner.Text) is { Parts: { } held } heldLocal && held.TryGetValue(target.Text, out var partAlias)
+                        && heldLocal.Type.Parts?.FirstOrDefault(p => p.Name == target.Text).Type is { } partLoom)
+                    {
+                        var partValue = Convert(value, PartType(partLoom), c, line);
+                        c.Emit(Write(partAlias, partValue.Expr ?? DefaultLiteral(partValue.Type) ?? new LoomLiteral { Kind = LoomLiteralKind.Null }));
                         return;
+                    }
+                    var container = Expression(owner, c, null);
+                    if (container.Type.Kind is PackageScriptTypeKind.Unknown or PackageScriptTypeKind.Object)
+                    {
+                        _topPlaceholder = true;
+                        Unknowable(container.Type.Name + "." + target.Text + " set", new List<(string, LoomExpression?)> { ("target", container.Expr), ("value", value.Expr) }, c);
+                        return;
+                    }
+                    if (container.StaticApi != null)
+                    {
+                        ApiSet(container.StaticApi, null, target.Text, value, c, line, isStatic: true);
+                        return;
+                    }
+                    switch (container.Type.Kind)
+                    {
+                        case PackageScriptTypeKind.Behaviour when !container.IsThis:
+                            OtherBehaviourWrite(container, target.Text, value, c, line);
+                            return;
+                        case PackageScriptTypeKind.Api when !container.Type.IsHandle:
+                            {
+                                // a part of a vector or colour: the whole value again with that part changed, written back
+                                var rebuilt = ApiSet(container.Type.Api!, container, target.Text, value, c, line, isStatic: false);
+                                if (rebuilt != null)
+                                    Store(owner, rebuilt, c, line);
+                                return;
+                            }
+                        case PackageScriptTypeKind.Api:
+                            ApiSet(container.Type.Api!, container, target.Text, value, c, line, isStatic: false);
+                            return;
+                    }
+                    if (container.IsThis)
+                    {
+                        StoreMember(target.Text, value, c, line);
+                        return;
+                    }
+                    throw Fail(line, $"{container.Type.Name}.{target.Text} cannot be written");
                 }
-                if (container.IsThis)
-                {
-                    StoreMember(target.Text, value, c, line);
-                    return;
-                }
-                throw Fail(line, $"{container.Type.Name}.{target.Text} cannot be written");
-            }
             case PackageScriptExpressionKind.Index:
-            {
-                var list = Expression(target.Target!, c, null);
-                if (list.Type.Kind == PackageScriptTypeKind.Unknown)
                 {
-                    _topPlaceholder = true;
-                    Unknowable("Unknown item set", new List<(string, LoomExpression?)> { ("target", list.Expr), ("value", value.Expr) }, c);
+                    var list = Expression(target.Target!, c, null);
+                    if (list.Type.Kind == PackageScriptTypeKind.Unknown)
+                    {
+                        _topPlaceholder = true;
+                        Unknowable("Unknown item set", new List<(string, LoomExpression?)> { ("target", list.Expr), ("value", value.Expr) }, c);
+                        return;
+                    }
+                    if (list.Type.Kind == PackageScriptTypeKind.Dictionary)
+                    {
+                        var key = Convert(Expression(target.Arguments[0].Value, c, list.Type.Key), list.Type.Key!, c, line);
+                        c.Emit(new LoomNodeStatement
+                        {
+                            Call = Node("DictSetKey", list.Type.Key!.Loom + "," + list.Type.Element!.Loom, ("dictionary", list.Expr), ("key", key.Expr),
+                            ("value", Convert(value, list.Type.Element, c, line).Expr ?? DefaultLiteral(list.Type.Element)))
+                        });
+                        return;
+                    }
+                    if (list.Type.Kind != PackageScriptTypeKind.Array || list.Type.Element!.Loom == null)
+                        throw Fail(line, $"{list.Type.Name} items cannot be written");
+                    var index = Convert(Expression(target.Arguments[0].Value, c, PackageScriptType.Int), PackageScriptType.Int, c, line);
+                    var item = Convert(value, list.Type.Element, c, line);
+                    c.Emit(new LoomNodeStatement { Call = Node("ListSetAt", list.Type.Element.Loom, ("list", list.Expr), ("index", index.Expr), ("item", item.Expr ?? DefaultLiteral(list.Type.Element))) });
                     return;
                 }
-                if (list.Type.Kind == PackageScriptTypeKind.Dictionary)
-                {
-                    var key = Convert(Expression(target.Arguments[0].Value, c, list.Type.Key), list.Type.Key!, c, line);
-                    c.Emit(new LoomNodeStatement { Call = Node("DictSetKey", list.Type.Key!.Loom + "," + list.Type.Element!.Loom, ("dictionary", list.Expr), ("key", key.Expr),
-                        ("value", Convert(value, list.Type.Element, c, line).Expr ?? DefaultLiteral(list.Type.Element))) });
-                    return;
-                }
-                if (list.Type.Kind != PackageScriptTypeKind.Array || list.Type.Element!.Loom == null)
-                    throw Fail(line, $"{list.Type.Name} items cannot be written");
-                var index = Convert(Expression(target.Arguments[0].Value, c, PackageScriptType.Int), PackageScriptType.Int, c, line);
-                var item = Convert(value, list.Type.Element, c, line);
-                c.Emit(new LoomNodeStatement { Call = Node("ListSetAt", list.Type.Element.Loom, ("list", list.Expr), ("index", index.Expr), ("item", item.Expr ?? DefaultLiteral(list.Type.Element))) });
-                return;
-            }
         }
         throw Fail(line, "this cannot be written");
     }

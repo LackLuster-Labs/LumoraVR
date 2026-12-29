@@ -7,31 +7,31 @@ namespace Lumora.Godot.Hooks;
 
 public abstract class Hook<D> : IHook<D> where D : IImplementable
 {
-	public D Owner { get; private set; } = default!;
+    public D Owner { get; private set; } = default!;
 
-	protected World World => Owner?.World!;
+    protected World World => Owner?.World!;
 
-	IImplementable IHook.Owner => Owner;
+    IImplementable IHook.Owner => Owner;
 
-	public void AssignOwner(IImplementable owner)
-	{
-		Owner = (D)owner;
-	}
+    public void AssignOwner(IImplementable owner)
+    {
+        Owner = (D)owner;
+    }
 
-	public void RemoveOwner()
-	{
-		Owner = default(D)!;
-	}
+    public void RemoveOwner()
+    {
+        Owner = default(D)!;
+    }
 
-	public abstract void Initialize();
+    public abstract void Initialize();
 
-	public abstract void ApplyChanges();
+    public abstract void ApplyChanges();
 
-	public abstract void Destroy(bool destroyingWorld);
+    public abstract void Destroy(bool destroyingWorld);
 
-	public virtual void Dispose()
-	{
-		Destroy(false);
-	}
+    public virtual void Dispose()
+    {
+        Destroy(false);
+    }
 }
 

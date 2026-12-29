@@ -24,7 +24,7 @@
         // in flight on a wide channel (NetManager.WideChannels). part of the wire: both ends hold the same, so a change
         // here goes out with a new ProtocolId -xlinka
         public const int WideWindowSize = 2048;
-        public const int SocketBufferSize = 1024 * 1024; 
+        public const int SocketBufferSize = 1024 * 1024;
         public const int SocketTTL = 255;
 
         public const int HeaderSize = 1;
@@ -44,7 +44,7 @@
         internal static readonly int[] PossibleMtu =
         {
             //576  - MaxUdpHeaderSize minimal (RFC 1191)
-            1024,                    
+            1024,
             1232 - MaxUdpHeaderSize,
             1460 - MaxUdpHeaderSize, //google cloud
             1472 - MaxUdpHeaderSize, //VPN

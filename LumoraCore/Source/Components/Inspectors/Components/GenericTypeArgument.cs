@@ -21,10 +21,22 @@ public static class GenericTypeArgument
 
     private static readonly Dictionary<string, Type> Keywords = new(StringComparer.Ordinal)
     {
-        ["bool"] = typeof(bool), ["byte"] = typeof(byte), ["sbyte"] = typeof(sbyte), ["short"] = typeof(short),
-        ["ushort"] = typeof(ushort), ["int"] = typeof(int), ["uint"] = typeof(uint), ["long"] = typeof(long),
-        ["ulong"] = typeof(ulong), ["float"] = typeof(float), ["double"] = typeof(double), ["decimal"] = typeof(decimal),
-        ["char"] = typeof(char), ["string"] = typeof(string), ["Uri"] = typeof(Uri), ["DateTime"] = typeof(DateTime),
+        ["bool"] = typeof(bool),
+        ["byte"] = typeof(byte),
+        ["sbyte"] = typeof(sbyte),
+        ["short"] = typeof(short),
+        ["ushort"] = typeof(ushort),
+        ["int"] = typeof(int),
+        ["uint"] = typeof(uint),
+        ["long"] = typeof(long),
+        ["ulong"] = typeof(ulong),
+        ["float"] = typeof(float),
+        ["double"] = typeof(double),
+        ["decimal"] = typeof(decimal),
+        ["char"] = typeof(char),
+        ["string"] = typeof(string),
+        ["Uri"] = typeof(Uri),
+        ["DateTime"] = typeof(DateTime),
         // the browser's name for the list type -xlinka
         ["SyncList"] = typeof(Networking.Sync.ISyncList),
     };

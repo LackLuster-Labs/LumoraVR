@@ -484,46 +484,46 @@ public sealed class ShapeTool : EquippableTool
         switch (shape)
         {
             case ToolShape.Sphere:
-            {
-                var mesh = slot.AttachComponent<SphereMesh>();
-                mesh.Radius.Value = size * 0.5f;
-                mesh.Segments.Value = 24;
-                mesh.Rings.Value = 14;
-                return mesh;
-            }
+                {
+                    var mesh = slot.AttachComponent<SphereMesh>();
+                    mesh.Radius.Value = size * 0.5f;
+                    mesh.Segments.Value = 24;
+                    mesh.Rings.Value = 14;
+                    return mesh;
+                }
             case ToolShape.Cylinder:
-            {
-                var mesh = slot.AttachComponent<CylinderMesh>();
-                mesh.Radius.Value = size * 0.5f;
-                mesh.Height.Value = size;
-                mesh.Segments.Value = 24;
-                return mesh;
-            }
+                {
+                    var mesh = slot.AttachComponent<CylinderMesh>();
+                    mesh.Radius.Value = size * 0.5f;
+                    mesh.Height.Value = size;
+                    mesh.Segments.Value = 24;
+                    return mesh;
+                }
             case ToolShape.Cone:
-            {
-                var mesh = slot.AttachComponent<ConeMesh>();
-                mesh.BottomRadius.Value = size * 0.5f;
-                mesh.TopRadius.Value = 0f;
-                mesh.Height.Value = size;
-                mesh.Segments.Value = 24;
-                return mesh;
-            }
+                {
+                    var mesh = slot.AttachComponent<ConeMesh>();
+                    mesh.BottomRadius.Value = size * 0.5f;
+                    mesh.TopRadius.Value = 0f;
+                    mesh.Height.Value = size;
+                    mesh.Segments.Value = 24;
+                    return mesh;
+                }
             case ToolShape.Capsule:
-            {
-                var mesh = slot.AttachComponent<CapsuleMesh>();
-                mesh.Radius.Value = size * 0.25f;
-                mesh.Height.Value = size;
-                mesh.Segments.Value = 20;
-                mesh.Rings.Value = 8;
-                return mesh;
-            }
+                {
+                    var mesh = slot.AttachComponent<CapsuleMesh>();
+                    mesh.Radius.Value = size * 0.25f;
+                    mesh.Height.Value = size;
+                    mesh.Segments.Value = 20;
+                    mesh.Rings.Value = 8;
+                    return mesh;
+                }
             default:
-            {
-                var mesh = slot.AttachComponent<BoxMesh>();
-                mesh.Size.Value = float3.One * size;
-                mesh.UVPerMetre.Value = true;
-                return mesh;
-            }
+                {
+                    var mesh = slot.AttachComponent<BoxMesh>();
+                    mesh.Size.Value = float3.One * size;
+                    mesh.UVPerMetre.Value = true;
+                    return mesh;
+                }
         }
     }
 
@@ -535,26 +535,26 @@ public sealed class ShapeTool : EquippableTool
                 slot.AttachComponent<SphereCollider>().Radius.Value = size * 0.5f;
                 break;
             case ToolShape.Cylinder:
-            {
-                var collider = slot.AttachComponent<CylinderCollider>();
-                collider.Radius.Value = size * 0.5f;
-                collider.Height.Value = size;
-                break;
-            }
+                {
+                    var collider = slot.AttachComponent<CylinderCollider>();
+                    collider.Radius.Value = size * 0.5f;
+                    collider.Height.Value = size;
+                    break;
+                }
             case ToolShape.Cone:
-            {
-                var collider = slot.AttachComponent<ConeCollider>();
-                collider.Radius.Value = size * 0.5f;
-                collider.Height.Value = size;
-                break;
-            }
+                {
+                    var collider = slot.AttachComponent<ConeCollider>();
+                    collider.Radius.Value = size * 0.5f;
+                    collider.Height.Value = size;
+                    break;
+                }
             case ToolShape.Capsule:
-            {
-                var collider = slot.AttachComponent<CapsuleCollider>();
-                collider.Radius.Value = size * 0.25f;
-                collider.Height.Value = size;
-                break;
-            }
+                {
+                    var collider = slot.AttachComponent<CapsuleCollider>();
+                    collider.Radius.Value = size * 0.25f;
+                    collider.Height.Value = size;
+                    break;
+                }
             default:
                 slot.AttachComponent<BoxCollider>().Size.Value = float3.One * size;
                 break;

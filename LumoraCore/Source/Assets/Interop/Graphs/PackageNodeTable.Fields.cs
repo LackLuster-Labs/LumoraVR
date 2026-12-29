@@ -475,44 +475,44 @@ internal static partial class PackageNodeTable
         switch (target)
         {
             case FieldVar field:
-            {
-                type = FieldType(field.Field) ?? type;
-                string write = s.Add("SetField", type);
-                s.Bind(write, "field", field.Field, $"field<{type}>");
-                if (UvPair(field.Field) is { } uv)
-                    UvInto(s, uv, valueInput, write, "value");
-                else
-                    s.In(valueInput, write, "value");
-                return (write, true);
-            }
+                {
+                    type = FieldType(field.Field) ?? type;
+                    string write = s.Add("SetField", type);
+                    s.Bind(write, "field", field.Field, $"field<{type}>");
+                    if (UvPair(field.Field) is { } uv)
+                        UvInto(s, uv, valueInput, write, "value");
+                    else
+                        s.In(valueInput, write, "value");
+                    return (write, true);
+                }
             case FieldFrom from:
-            {
-                string write = s.Add("SetField", type);
-                s.InFrom(from.Node, from.Input, write, "field");
-                s.In(valueInput, write, "value");
-                return (write, true);
-            }
+                {
+                    string write = s.Add("SetField", type);
+                    s.InFrom(from.Node, from.Input, write, "field");
+                    s.In(valueInput, write, "value");
+                    return (write, true);
+                }
             case ReferenceVar reference:
-            {
-                string write = s.Add("SetReferenceTarget", type);
-                s.Bind(write, "reference", reference.Reference, "reference");
-                s.In(valueInput, write, "target");
-                return (write, true);
-            }
+                {
+                    string write = s.Add("SetReferenceTarget", type);
+                    s.Bind(write, "reference", reference.Reference, "reference");
+                    s.In(valueInput, write, "target");
+                    return (write, true);
+                }
             case ReferenceFrom from:
-            {
-                string write = s.Add("SetReferenceTarget", type);
-                s.InFrom(from.Node, from.Input, write, "reference");
-                s.In(valueInput, write, "target");
-                return (write, true);
-            }
+                {
+                    string write = s.Add("SetReferenceTarget", type);
+                    s.InFrom(from.Node, from.Input, write, "reference");
+                    s.In(valueInput, write, "target");
+                    return (write, true);
+                }
             case StoredVar stored:
-            {
-                string write = s.Add("WriteValue", type);
-                s.Set(write, "var", stored.OurNode);
-                s.In(valueInput, write, "value");
-                return (write, false);
-            }
+                {
+                    string write = s.Add("WriteValue", type);
+                    s.Set(write, "var", stored.OurNode);
+                    s.In(valueInput, write, "value");
+                    return (write, false);
+                }
         }
         throw new InvalidOperationException("no write for " + target);
     }

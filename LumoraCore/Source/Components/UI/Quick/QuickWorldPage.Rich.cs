@@ -524,8 +524,13 @@ public sealed partial class QuickWorldPage
             var friend = known ? social?.FindFriend(account!) : null;
             entries.Add(new SocialEntry
             {
-                Key = user.ReferenceID.ToString(), AccountId = known ? account : null, Name = SessionPermissionsPanel.DisplayName(user),
-                NameInk = friend != null ? PeopleFormat.NameColor(friend.NameColor) : DashTheme.Text, Hash = look.Hash, Moving = look.Animated, Line = LineOf(world, user),
+                Key = user.ReferenceID.ToString(),
+                AccountId = known ? account : null,
+                Name = SessionPermissionsPanel.DisplayName(user),
+                NameInk = friend != null ? PeopleFormat.NameColor(friend.NameColor) : DashTheme.Text,
+                Hash = look.Hash,
+                Moving = look.Animated,
+                Line = LineOf(world, user),
             });
         }
         _users.Clear();

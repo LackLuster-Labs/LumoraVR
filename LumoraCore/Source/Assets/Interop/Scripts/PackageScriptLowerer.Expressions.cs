@@ -85,22 +85,22 @@ public sealed partial class PackageScriptLowerer
             case PackageScriptExpressionKind.Conditional:
                 return Ternary(e, c, expected);
             case PackageScriptExpressionKind.Cast:
-            {
-                var target = ResolveType(e.Type!, Owner(c));
-                // the surrounding cast supplies the type of this by-name read - xlinka
-                var outer = _castTo;
-                _castTo = e.Left!.Kind == PackageScriptExpressionKind.Invoke && e.Left.Target?.Text == "GetProgramVariable" ? target : null;
-                Val value;
-                try
                 {
-                    value = Expression(e.Left!, c, target);
+                    var target = ResolveType(e.Type!, Owner(c));
+                    // the surrounding cast supplies the type of this by-name read - xlinka
+                    var outer = _castTo;
+                    _castTo = e.Left!.Kind == PackageScriptExpressionKind.Invoke && e.Left.Target?.Text == "GetProgramVariable" ? target : null;
+                    Val value;
+                    try
+                    {
+                        value = Expression(e.Left!, c, target);
+                    }
+                    finally
+                    {
+                        _castTo = outer;
+                    }
+                    return Convert(value, target, c, e.Line, explicitly: true);
                 }
-                finally
-                {
-                    _castTo = outer;
-                }
-                return Convert(value, target, c, e.Line, explicitly: true);
-            }
             case PackageScriptExpressionKind.New:
                 if (expected?.Kind is PackageScriptTypeKind.Array or PackageScriptTypeKind.Dictionary && ResolveType(e.Type!, Owner(c)) is { } made
                     && (IsDataList(made) || IsDataDictionary(made)))
@@ -110,17 +110,17 @@ public sealed partial class PackageScriptLowerer
             case PackageScriptExpressionKind.ArrayInitializer:
                 return NewArray(e, c, expected);
             case PackageScriptExpressionKind.TypeOf:
-            {
-                var type = ResolveType(e.Type!, Owner(c));
-                return new Val(null, type) { StaticApi = type.Api, StaticClass = type.Class };
-            }
+                {
+                    var type = ResolveType(e.Type!, Owner(c));
+                    return new Val(null, type) { StaticApi = type.Api, StaticClass = type.Class };
+                }
             case PackageScriptExpressionKind.NameOf:
                 return new Val(Lit(LastName(e.Left!)), PackageScriptType.String);
             case PackageScriptExpressionKind.Default:
-            {
-                var type = e.Type != null ? ResolveType(e.Type, Owner(c)) : expected ?? PackageScriptType.Unknown;
-                return new Val(DefaultLiteral(type), type);
-            }
+                {
+                    var type = e.Type != null ? ResolveType(e.Type, Owner(c)) : expected ?? PackageScriptType.Unknown;
+                    return new Val(DefaultLiteral(type), type);
+                }
             case PackageScriptExpressionKind.Interpolated:
                 return Interpolated(e, c);
             case PackageScriptExpressionKind.Declaration:
@@ -142,33 +142,33 @@ public sealed partial class PackageScriptLowerer
         switch (e.LiteralKind)
         {
             case PackageScriptTokenKind.Integer:
-            {
-                bool isLong = e.Text.EndsWith("L", StringComparison.OrdinalIgnoreCase) || e.Text.EndsWith("UL", StringComparison.OrdinalIgnoreCase);
-                // a long a document can state exactly, past that the way it always read
-                if (isLong && long.TryParse(e.Text.TrimEnd('u', 'U', 'l', 'L'), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long wide)
-                    && System.Math.Abs((double)wide) <= 9007199254740992d)
-                    return new Val(new LoomLiteral { Kind = LoomLiteralKind.Number, Number = wide, NumberType = "long" }, PackageScriptType.Long);
-                var value = PackageScriptProgram.ParseInt(e.Text) ?? throw Fail(e.Line, $"'{e.Text}' is not a whole number");
-                if (isLong)
-                    return new Val(new LoomLiteral { Kind = LoomLiteralKind.Number, Number = value, NumberType = "long" }, PackageScriptType.Long);
-                if (expected?.Kind == PackageScriptTypeKind.Float)
-                    return new Val(Lit((float)value), PackageScriptType.Float);
-                if (expected?.Kind == PackageScriptTypeKind.Double)
-                    return new Val(LitDouble(value), PackageScriptType.Double);
-                return new Val(Lit(value), PackageScriptType.Int);
-            }
+                {
+                    bool isLong = e.Text.EndsWith("L", StringComparison.OrdinalIgnoreCase) || e.Text.EndsWith("UL", StringComparison.OrdinalIgnoreCase);
+                    // a long a document can state exactly, past that the way it always read
+                    if (isLong && long.TryParse(e.Text.TrimEnd('u', 'U', 'l', 'L'), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long wide)
+                        && System.Math.Abs((double)wide) <= 9007199254740992d)
+                        return new Val(new LoomLiteral { Kind = LoomLiteralKind.Number, Number = wide, NumberType = "long" }, PackageScriptType.Long);
+                    var value = PackageScriptProgram.ParseInt(e.Text) ?? throw Fail(e.Line, $"'{e.Text}' is not a whole number");
+                    if (isLong)
+                        return new Val(new LoomLiteral { Kind = LoomLiteralKind.Number, Number = value, NumberType = "long" }, PackageScriptType.Long);
+                    if (expected?.Kind == PackageScriptTypeKind.Float)
+                        return new Val(Lit((float)value), PackageScriptType.Float);
+                    if (expected?.Kind == PackageScriptTypeKind.Double)
+                        return new Val(LitDouble(value), PackageScriptType.Double);
+                    return new Val(Lit(value), PackageScriptType.Int);
+                }
             case PackageScriptTokenKind.Real:
-            {
-                var text = e.Text;
-                char suffix = char.ToLowerInvariant(text[^1]);
-                if (suffix is 'f' or 'd' or 'm')
-                    text = text[..^1];
-                if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
-                    throw Fail(e.Line, $"'{e.Text}' is not a number");
-                if (suffix == 'f')
-                    return new Val(Lit((float)value), PackageScriptType.Float);
-                return new Val(LitDouble(value), PackageScriptType.Double);
-            }
+                {
+                    var text = e.Text;
+                    char suffix = char.ToLowerInvariant(text[^1]);
+                    if (suffix is 'f' or 'd' or 'm')
+                        text = text[..^1];
+                    if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+                        throw Fail(e.Line, $"'{e.Text}' is not a number");
+                    if (suffix == 'f')
+                        return new Val(Lit((float)value), PackageScriptType.Float);
+                    return new Val(LitDouble(value), PackageScriptType.Double);
+                }
             case PackageScriptTokenKind.String:
             case PackageScriptTokenKind.Char:
                 return new Val(Lit(e.Text), PackageScriptType.String);
@@ -374,14 +374,14 @@ public sealed partial class PackageScriptLowerer
             case PackageScriptTypeKind.Behaviour:
                 return OtherBehaviourMember(target, name, null, c, e.Line, wantValue: true);
             case PackageScriptTypeKind.Api when type.IsComposite:
-            {
-                var parts = type.Api!.Parts!;
-                if (target.Parts == null || !parts.Any(p => p.Name == name))
-                    throw Fail(e.Line, $"{type.Name}.{name} is not converted");
-                if (type.Api.PartTypes?.GetValueOrDefault(name) is { } named && _api.Find(named) is { } partApi)
-                    return new Val(target.Parts.GetValueOrDefault(name), PackageScriptType.OfApi(partApi));
-                return new Val(target.Parts.GetValueOrDefault(name), PartType(parts.First(p => p.Name == name).Type));
-            }
+                {
+                    var parts = type.Api!.Parts!;
+                    if (target.Parts == null || !parts.Any(p => p.Name == name))
+                        throw Fail(e.Line, $"{type.Name}.{name} is not converted");
+                    if (type.Api.PartTypes?.GetValueOrDefault(name) is { } named && _api.Find(named) is { } partApi)
+                        return new Val(target.Parts.GetValueOrDefault(name), PackageScriptType.OfApi(partApi));
+                    return new Val(target.Parts.GetValueOrDefault(name), PartType(parts.First(p => p.Name == name).Type));
+                }
             case PackageScriptTypeKind.Api:
                 return ApiGet(type.Api!, target, name, c, e.Line, isStatic: false);
             case PackageScriptTypeKind.Float or PackageScriptTypeKind.Int or PackageScriptTypeKind.Double or PackageScriptTypeKind.Bool or PackageScriptTypeKind.String:
@@ -486,22 +486,22 @@ public sealed partial class PackageScriptLowerer
             case "+":
                 return operand;
             case "!":
-            {
-                var value = Truth(operand, c, e.Line);
-                return new Val(Node("Not", "bool", ("value", value.Expr)), PackageScriptType.Bool);
-            }
+                {
+                    var value = Truth(operand, c, e.Line);
+                    return new Val(Node("Not", "bool", ("value", value.Expr)), PackageScriptType.Bool);
+                }
             case "~":
-            {
-                var value = Convert(operand, Integral(operand.Type), c, e.Line);
-                return new Val(Node("Not", value.Type.Loom, ("value", value.Expr)), value.Type);
-            }
+                {
+                    var value = Convert(operand, Integral(operand.Type), c, e.Line);
+                    return new Val(Node("Not", value.Type.Loom, ("value", value.Expr)), value.Type);
+                }
             case "-":
-            {
-                if (operand.Type.Kind == PackageScriptTypeKind.Api)
-                    return Operator("op_UnaryNegation", operand, null, c, e.Line) ?? throw Fail(e.Line, $"-{operand.Type.Name} is not converted");
-                var type = operand.Type.Kind == PackageScriptTypeKind.Enum ? PackageScriptType.Int : operand.Type;
-                return new Val(Node("Negate", type.Loom, ("value", operand.Expr)), type);
-            }
+                {
+                    if (operand.Type.Kind == PackageScriptTypeKind.Api)
+                        return Operator("op_UnaryNegation", operand, null, c, e.Line) ?? throw Fail(e.Line, $"-{operand.Type.Name} is not converted");
+                    var type = operand.Type.Kind == PackageScriptTypeKind.Enum ? PackageScriptType.Int : operand.Type;
+                    return new Val(Node("Negate", type.Loom, ("value", operand.Expr)), type);
+                }
         }
         throw Fail(e.Line, $"'{e.Text}' is not converted");
     }

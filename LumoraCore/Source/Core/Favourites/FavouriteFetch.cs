@@ -46,9 +46,14 @@ public static class FavouriteFetch
             problem = ex.Message;
         }
         if (tree == null)
-            return new FavouriteFetched { Item = item, Path = path, Problem = (problem != null
+            return new FavouriteFetched
+            {
+                Item = item,
+                Path = path,
+                Problem = (problem != null
                 ? FavouriteLocale.UnreadableWhy(kind, item.Name, problem)
-                : FavouriteLocale.Unreadable(kind, item.Name)).Resolve() };
+                : FavouriteLocale.Unreadable(kind, item.Name)).Resolve()
+            };
         if (!FavouriteFit.Holds(tree, kind))
             return new FavouriteFetched { Item = item, Path = path, Problem = FavouriteLocale.Emptied(kind, item.Name).Resolve() };
         return new FavouriteFetched { Item = item, Tree = tree, Path = path };

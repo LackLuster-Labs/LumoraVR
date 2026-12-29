@@ -3909,48 +3909,48 @@ public partial class SessionSyncManager : IDisposable
                 break;
 
             case ControlMessage.Message.JoinStartDelta:
-            {
-                // a SECOND JoinStartDelta means the host re-sent full state because it saw a hole in our deltas, not a join
-                bool isResync = _initialStateEndTick.HasValue && !World.IsAuthority;
-
-                LumoraLogger.Debug("[Sync] ProcessControlMessage: JoinStartDelta received - can now accept delta updates");
-                _acceptDeltas = true;
-                _initialStateEndTick ??= World.SyncTick;
-                // last slice is in. release loading on what the initial state created before the world runs a frame
-                // or its components first writes never replicate
-                World.SyncController.ReleaseHeldLoading(IsPendingTarget);
-                if (!World.IsAuthority && World.InitState == World.InitializationState.InitializingDataModel)
                 {
-                    // host pushes deltas right after the full batch so staying out of Running can hit the byte
-                    // ceiling
-                    // and cost a second full-state round trip. undecoded records keep retrying in the background -xlinka
-                    int stillPending;
-                    lock (_pendingLock) { stillPending = _pendingFullRecords.Count; }
-                    if (stillPending > 0)
-                    {
-                        LumoraLogger.Warn($"[Sync] Entering world with {stillPending} initial record(s) still pending - they'll keep retrying. If content is missing, look above for 'UNRESOLVED TYPE' / 'Unknown component type'.");
-                    }
-                    LumoraLogger.Log("[Sync] JoinStartDelta: transitioning client world to Running");
-                    World.OnFullStateReceived();
-                }
-                if (isResync)
-                {
-                    // host refuses deltas until this ack of the pushed state. outgoing counter runs through the repair, so the
-                    // ack alone separates rebased from still sending pre-repair ops -xlinka
-                    _desynced = false;
-                    var host = Session.Connections.HostConnection;
-                    if (host != null)
-                    {
-                        var ack = new ControlMessage(ControlMessage.Message.ResyncComplete);
-                        ack.Targets.Add(host);
-                        EnqueueForTransmission(ack);
-                        LumoraLogger.Log("[Sync] Rebased on host full state - acknowledging resync");
-                    }
-                }
+                    // a SECOND JoinStartDelta means the host re-sent full state because it saw a hole in our deltas, not a join
+                    bool isResync = _initialStateEndTick.HasValue && !World.IsAuthority;
 
-                FlushPendingMessages();
-                break;
-            }
+                    LumoraLogger.Debug("[Sync] ProcessControlMessage: JoinStartDelta received - can now accept delta updates");
+                    _acceptDeltas = true;
+                    _initialStateEndTick ??= World.SyncTick;
+                    // last slice is in. release loading on what the initial state created before the world runs a frame
+                    // or its components first writes never replicate
+                    World.SyncController.ReleaseHeldLoading(IsPendingTarget);
+                    if (!World.IsAuthority && World.InitState == World.InitializationState.InitializingDataModel)
+                    {
+                        // host pushes deltas right after the full batch so staying out of Running can hit the byte
+                        // ceiling
+                        // and cost a second full-state round trip. undecoded records keep retrying in the background -xlinka
+                        int stillPending;
+                        lock (_pendingLock) { stillPending = _pendingFullRecords.Count; }
+                        if (stillPending > 0)
+                        {
+                            LumoraLogger.Warn($"[Sync] Entering world with {stillPending} initial record(s) still pending - they'll keep retrying. If content is missing, look above for 'UNRESOLVED TYPE' / 'Unknown component type'.");
+                        }
+                        LumoraLogger.Log("[Sync] JoinStartDelta: transitioning client world to Running");
+                        World.OnFullStateReceived();
+                    }
+                    if (isResync)
+                    {
+                        // host refuses deltas until this ack of the pushed state. outgoing counter runs through the repair, so the
+                        // ack alone separates rebased from still sending pre-repair ops -xlinka
+                        _desynced = false;
+                        var host = Session.Connections.HostConnection;
+                        if (host != null)
+                        {
+                            var ack = new ControlMessage(ControlMessage.Message.ResyncComplete);
+                            ack.Targets.Add(host);
+                            EnqueueForTransmission(ack);
+                            LumoraLogger.Log("[Sync] Rebased on host full state - acknowledging resync");
+                        }
+                    }
+
+                    FlushPendingMessages();
+                    break;
+                }
 
             case ControlMessage.Message.ResyncElements:
                 HandleResyncElementsRequest(message);
@@ -3969,7 +3969,7 @@ public partial class SessionSyncManager : IDisposable
 
             case ControlMessage.Message.RequestFullState:
                 LumoraLogger.Debug("[Sync] ProcessControlMessage: RequestFullState received from client");
-                
+
                 if (World.IsAuthority && Session.Connections.TryGetUser(message.Sender, out var requestingUser))
                 {
                     LumoraLogger.Debug($"[Sync] ProcessControlMessage: Sending full world state to user {requestingUser.UserName.Value}");

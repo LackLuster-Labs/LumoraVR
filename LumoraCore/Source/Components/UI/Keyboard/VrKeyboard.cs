@@ -138,7 +138,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     {
         ShiftActive = new Sync<bool>(this, false);
         ShiftHeld = new Sync<bool>(this, false);
-        Distance = new Sync<float >(this, 0.7f);
+        Distance = new Sync<float>(this, 0.7f);
         DropBelowGaze = new Sync<float>(this, 0.2f);
         RepeatDelay = new Sync<float>(this, 0.45f);
         RepeatInterval = new Sync<float>(this, 0.05f);

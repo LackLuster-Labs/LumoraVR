@@ -684,7 +684,8 @@ public sealed class NodeRegistry
         for (int i = 0; i < count; i++)
             inputs.Add(new NodePort(((char)('a' + i)).ToString(), value.Type, value.Default, value.HasDefault));
         var made = new NodeOverload(definition, declared.TypeArguments, inputs, declared.Outputs, Array.Empty<string>(), Array.Empty<string>(),
-            null, false, null, null, null, signature: key) { Pick = declared.Pick };
+            null, false, null, null, null, signature: key)
+        { Pick = declared.Pick };
         lock (definition.Lock)
         {
             if (!definition.Shaped.TryGetValue(key, out overload!))
@@ -754,7 +755,8 @@ public sealed class NodeRegistry
 
         var kind = KindOf(type);
         var definition = new NodeDefinition(name, attribute.Path, kind, attribute.Capability, attribute.Version, type, Array.Empty<string>(),
-            attribute.Description, attribute.Keywords) { Hidden = attribute.Hidden };
+            attribute.Description, attribute.Keywords)
+        { Hidden = attribute.Hidden };
 
         // awaits close per type like any generic node, the payload isn't generic so outputs never move
         if (definition.GrowsPicks && type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly).Where(m => m.Name == "Run").ToArray() is [var run])

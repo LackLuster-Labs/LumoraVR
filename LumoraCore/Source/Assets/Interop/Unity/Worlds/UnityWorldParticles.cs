@@ -328,63 +328,63 @@ internal static class UnityWorldParticles
             {
                 case SphereShape:
                 case SphereShellShape:
-                {
-                    var sphere = holder.AttachComponent<SphereEmitter>();
-                    sphere.Radius.Value = radius * MaxOf(scale);
-                    sphere.FromShell.Value = shell || type == SphereShellShape;
-                    emitter = sphere;
-                    break;
-                }
+                    {
+                        var sphere = holder.AttachComponent<SphereEmitter>();
+                        sphere.Radius.Value = radius * MaxOf(scale);
+                        sphere.FromShell.Value = shell || type == SphereShellShape;
+                        emitter = sphere;
+                        break;
+                    }
                 case ConeShape:
                 case ConeShellShape:
                 case ConeVolumeShape:
                 case ConeVolumeShellShape:
                 case HemisphereShape:
                 case HemisphereShellShape:
-                {
-                    // a hemisphere is the widest cone ours sends, from a disc its size
-                    var cone = holder.AttachComponent<ConeEmitter>();
-                    cone.Radius.Value = radius * MathF.Max(MathF.Abs(scale.x), MathF.Abs(scale.y));
-                    cone.Angle.Value = type is HemisphereShape or HemisphereShellShape ? 89.9f : System.Math.Clamp(angle, 0f, 89.9f);
-                    emitter = cone;
-                    if (type is ConeVolumeShape or ConeVolumeShellShape or HemisphereShape or HemisphereShellShape)
-                        Count(stats, "Particle shapes approximated");
-                    break;
-                }
+                    {
+                        // a hemisphere is the widest cone ours sends, from a disc its size
+                        var cone = holder.AttachComponent<ConeEmitter>();
+                        cone.Radius.Value = radius * MathF.Max(MathF.Abs(scale.x), MathF.Abs(scale.y));
+                        cone.Angle.Value = type is HemisphereShape or HemisphereShellShape ? 89.9f : System.Math.Clamp(angle, 0f, 89.9f);
+                        emitter = cone;
+                        if (type is ConeVolumeShape or ConeVolumeShellShape or HemisphereShape or HemisphereShellShape)
+                            Count(stats, "Particle shapes approximated");
+                        break;
+                    }
                 case BoxShape:
                 case BoxShellShape:
                 case BoxEdgeShape:
                 case RectangleShape:
-                {
-                    // the box's z is the slot's up once turned
-                    var box = holder.AttachComponent<BoxEmitter>();
-                    box.Size.Value = new float3(MathF.Abs(scale.x), MathF.Abs(type == RectangleShape ? 0f : scale.z), MathF.Abs(scale.y)) * by;
-                    box.FromShell.Value = type is BoxShellShape or BoxEdgeShape;
-                    box.Direction.Value = float3.Up;
-                    emitter = box;
-                    break;
-                }
+                    {
+                        // the box's z is the slot's up once turned
+                        var box = holder.AttachComponent<BoxEmitter>();
+                        box.Size.Value = new float3(MathF.Abs(scale.x), MathF.Abs(type == RectangleShape ? 0f : scale.z), MathF.Abs(scale.y)) * by;
+                        box.FromShell.Value = type is BoxShellShape or BoxEdgeShape;
+                        box.Direction.Value = float3.Up;
+                        emitter = box;
+                        break;
+                    }
                 case CircleShape:
                 case CircleEdgeShape:
                 case DonutShape:
-                {
-                    var circle = holder.AttachComponent<CircleEmitter>();
-                    circle.Radius.Value = radius;
-                    circle.Scale.Value = new float2(MathF.Abs(scale.x), MathF.Abs(scale.y));
-                    circle.FromShell.Value = shell || type == CircleEdgeShape;
-                    emitter = circle;
-                    if (type == DonutShape)
-                        Count(stats, "Particle shapes approximated");
-                    break;
-                }
+                    {
+                        var circle = holder.AttachComponent<CircleEmitter>();
+                        circle.Radius.Value = radius;
+                        circle.Scale.Value = new float2(MathF.Abs(scale.x), MathF.Abs(scale.y));
+                        circle.FromShell.Value = shell || type == CircleEdgeShape;
+                        emitter = circle;
+                        if (type == DonutShape)
+                            Count(stats, "Particle shapes approximated");
+                        break;
+                    }
                 case EdgeShape:
-                {
-                    var line = holder.AttachComponent<LineEmitter>();
-                    line.StartPoint.Value = new float3(-radius * MathF.Abs(scale.x), 0f, 0f);
-                    line.EndPoint.Value = new float3(radius * MathF.Abs(scale.x), 0f, 0f);
-                    emitter = line;
-                    break;
-                }
+                    {
+                        var line = holder.AttachComponent<LineEmitter>();
+                        line.StartPoint.Value = new float3(-radius * MathF.Abs(scale.x), 0f, 0f);
+                        line.EndPoint.Value = new float3(radius * MathF.Abs(scale.x), 0f, 0f);
+                        emitter = line;
+                        break;
+                    }
                 default:
                     // meshes, sprites and pictures to send from, ours sends from the middle
                     emitter = holder.AttachComponent<PointEmitter>();
@@ -613,13 +613,13 @@ internal static class UnityWorldParticles
                 (min, max) = KeySpan(curve["maxCurve"], scalar);
                 break;
             case 2:
-            {
-                var (a, b) = KeySpan(curve["minCurve"], scalar);
-                var (c, e) = KeySpan(curve["maxCurve"], scalar);
-                min = MathF.Min(a, c);
-                max = MathF.Max(b, e);
-                break;
-            }
+                {
+                    var (a, b) = KeySpan(curve["minCurve"], scalar);
+                    var (c, e) = KeySpan(curve["maxCurve"], scalar);
+                    min = MathF.Min(a, c);
+                    max = MathF.Max(b, e);
+                    break;
+                }
             case 3:
                 min = curve["minScalar"]?.Float(scalar) ?? scalar;
                 break;

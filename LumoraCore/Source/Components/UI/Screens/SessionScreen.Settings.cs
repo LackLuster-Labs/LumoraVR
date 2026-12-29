@@ -411,7 +411,8 @@ public sealed partial class SessionScreen
         if (Management.WorldManager.IsLocalHome(world))
         {
             _settingsItems.AddRoot(new ListingLabel("access.level", SessionLocale.WhoCanJoin,
-                () => AccessLabels.Private.Resolve()) { DetailText = SessionLocale.LocalStaysPrivate });
+                () => AccessLabels.Private.Resolve())
+            { DetailText = SessionLocale.LocalStaysPrivate });
             return;
         }
 

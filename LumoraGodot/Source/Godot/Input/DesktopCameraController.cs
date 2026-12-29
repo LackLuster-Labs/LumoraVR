@@ -198,23 +198,23 @@ public partial class DesktopCameraController : Node
             mesh.Mesh = new SphereMesh { Radius = 0.18f, Height = 0.36f };
             var mat = new StandardMaterial3D
             {
-                AlbedoColor     = new Color(0.55f, 0.55f, 1.0f),
+                AlbedoColor = new Color(0.55f, 0.55f, 1.0f),
                 EmissionEnabled = true,
-                Emission        = new Color(0.25f, 0.25f, 0.75f),
+                Emission = new Color(0.25f, 0.25f, 0.75f),
             };
             mesh.MaterialOverride = mat;
             _freeCamIndicator.AddChild(mesh);
 
             _freeCamLabel = new Label3D
             {
-                Name        = "UsernameLabel",
-                Text        = FreeCamTag.Resolve(),
-                Billboard   = BaseMaterial3D.BillboardModeEnum.Enabled,
+                Name = "UsernameLabel",
+                Text = FreeCamTag.Resolve(),
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 NoDepthTest = true,
-                PixelSize   = 0.004f,
-                FontSize    = 28,
-                Layers      = FreeCamIndicatorLayer,
-                Position    = new Vector3(0f, 0.38f, 0f),
+                PixelSize = 0.004f,
+                FontSize = 28,
+                Layers = FreeCamIndicatorLayer,
+                Position = new Vector3(0f, 0.38f, 0f),
             };
             _freeCamIndicator.AddChild(_freeCamLabel);
 

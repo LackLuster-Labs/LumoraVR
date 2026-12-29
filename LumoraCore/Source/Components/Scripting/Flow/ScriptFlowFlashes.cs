@@ -144,7 +144,10 @@ internal sealed class ScriptFlowFlashes
             }
             _exits.Add(new Exit
             {
-                Lit = lit, Trace = i, Port = port, Outcome = ScriptFlowFlash.OutcomeOf(overload, port),
+                Lit = lit,
+                Trace = i,
+                Port = port,
+                Outcome = ScriptFlowFlash.OutcomeOf(overload, port),
                 Seen = fresh ? 0 : seen.TryGetValue(i, out int before) ? before : runtime.ReadTrace(i),
             });
         }

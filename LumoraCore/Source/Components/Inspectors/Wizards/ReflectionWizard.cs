@@ -371,12 +371,12 @@ public sealed class ReflectionWizard : Component, IInspectorActionHandler
                 return;
 
             case "gizmo":
-            {
-                var probe = SelectedProbe();
-                if (probe != null)
-                    GizmoHelper.ToggleGizmo(probe.Slot);
-                return;
-            }
+                {
+                    var probe = SelectedProbe();
+                    if (probe != null)
+                        GizmoHelper.ToggleGizmo(probe.Slot);
+                    return;
+                }
 
             case "test":
                 DropTestSphere();
@@ -388,32 +388,32 @@ public sealed class ReflectionWizard : Component, IInspectorActionHandler
                 return;
 
             case "interior":
-            {
-                var probe = SelectedProbe();
-                if (probe != null)
                 {
-                    probe.Interior.Value = !probe.Interior.Value;
-                    probe.Rebake();
+                    var probe = SelectedProbe();
+                    if (probe != null)
+                    {
+                        probe.Interior.Value = !probe.Interior.Value;
+                        probe.Rebake();
+                    }
+                    Dirty();
+                    return;
                 }
-                Dirty();
-                return;
-            }
 
             case "live":
-            {
-                var probe = SelectedProbe();
-                if (probe != null) probe.UpdateMode.Value = ProbeUpdateMode.Always;
-                Dirty();
-                return;
-            }
+                {
+                    var probe = SelectedProbe();
+                    if (probe != null) probe.UpdateMode.Value = ProbeUpdateMode.Always;
+                    Dirty();
+                    return;
+                }
             case "once":
-            {
-                var probe = SelectedProbe();
-                if (probe != null)
-                    probe.UpdateMode.Value = ProbeUpdateMode.Once;
-                Dirty();
-                return;
-            }
+                {
+                    var probe = SelectedProbe();
+                    if (probe != null)
+                        probe.UpdateMode.Value = ProbeUpdateMode.Once;
+                    Dirty();
+                    return;
+                }
 
             case "jump":
                 JumpToSelected();

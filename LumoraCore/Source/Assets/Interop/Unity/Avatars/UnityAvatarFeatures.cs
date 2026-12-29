@@ -209,126 +209,126 @@ public static partial class UnityAvatarBuilder
             switch (action.Class)
             {
                 case "ObjectToggleAction":
-                {
-                    if (scale < 0.5f)
-                        return;
-                    if (Object(data["obj"]) is not { } target)
                     {
-                        Skip("actions on objects not in the package");
-                        return;
-                    }
-                    // at rest an object a switch turns on is off, whatever the project left it as
-                    // one a switch turns off or flips rests the way the project left it, so a spare tail hidden in
-                    // the
-                    // scene with a switch to hide it again is meant hidden
-                    int mode = data["mode"]?.Int() ?? 0;
-                    bool rest = mode == 0 ? false : target.ActiveSelf.Value;
-                    bool wanted = mode switch { 0 => true, 1 => false, _ => !rest };
-                    if (rest != wanted)
-                        Switch(target.ActiveSelf, rest, wanted, on, host);
-                    if (mode == 0)
-                        target.ActiveSelf.Value = rest;
-                    return;
-                }
-                case "ScaleAction":
-                {
-                    if (Object(data["obj"]) is not { } target)
-                    {
-                        Skip("actions on objects not in the package");
-                        return;
-                    }
-                    var rest = target.LocalScale.Value;
-                    float factor = data["scale"]?.Float(1f) ?? 1f;
-                    Switch(target.LocalScale, rest, rest * (1f + (factor - 1f) * scale), on, host);
-                    return;
-                }
-                case "BlendShapeAction":
-                {
-                    var shape = data["blendShape"]?.Text;
-                    if (string.IsNullOrEmpty(shape))
-                        return;
-                    SkinnedMeshRenderer? renderer = null;
-                    if ((data["allRenderers"]?.Int(1) ?? 1) == 0)
-                    {
-                        renderer = Component(data["renderer"])?.GetComponent<SkinnedMeshRenderer>();
-                        if (renderer == null)
+                        if (scale < 0.5f)
+                            return;
+                        if (Object(data["obj"]) is not { } target)
                         {
-                            Skip("shapes on meshes not in the package");
+                            Skip("actions on objects not in the package");
                             return;
                         }
+                        // at rest an object a switch turns on is off, whatever the project left it as
+                        // one a switch turns off or flips rests the way the project left it, so a spare tail hidden in
+                        // the
+                        // scene with a switch to hide it again is meant hidden
+                        int mode = data["mode"]?.Int() ?? 0;
+                        bool rest = mode == 0 ? false : target.ActiveSelf.Value;
+                        bool wanted = mode switch { 0 => true, 1 => false, _ => !rest };
+                        if (rest != wanted)
+                            Switch(target.ActiveSelf, rest, wanted, on, host);
+                        if (mode == 0)
+                            target.ActiveSelf.Value = rest;
+                        return;
                     }
-                    var driver = host.AttachComponent<BlendShapeSwitchDriver>();
-                    driver.Switches.Add(on);
-                    driver.Amount.Target = amount!;
-                    driver.Renderer.Target = renderer!;
-                    driver.Scope.Target = _model;
-                    driver.BlendShape.Value = shape;
-                    driver.Weight.Value = (data["blendShapeValue"]?.Float(100f) ?? 100f) / 100f * scale;
-                    driver.FadeTime.Value = fade;
-                    driver.Priority.Value = priority;
-                    _carried++;
-                    return;
-                }
+                case "ScaleAction":
+                    {
+                        if (Object(data["obj"]) is not { } target)
+                        {
+                            Skip("actions on objects not in the package");
+                            return;
+                        }
+                        var rest = target.LocalScale.Value;
+                        float factor = data["scale"]?.Float(1f) ?? 1f;
+                        Switch(target.LocalScale, rest, rest * (1f + (factor - 1f) * scale), on, host);
+                        return;
+                    }
+                case "BlendShapeAction":
+                    {
+                        var shape = data["blendShape"]?.Text;
+                        if (string.IsNullOrEmpty(shape))
+                            return;
+                        SkinnedMeshRenderer? renderer = null;
+                        if ((data["allRenderers"]?.Int(1) ?? 1) == 0)
+                        {
+                            renderer = Component(data["renderer"])?.GetComponent<SkinnedMeshRenderer>();
+                            if (renderer == null)
+                            {
+                                Skip("shapes on meshes not in the package");
+                                return;
+                            }
+                        }
+                        var driver = host.AttachComponent<BlendShapeSwitchDriver>();
+                        driver.Switches.Add(on);
+                        driver.Amount.Target = amount!;
+                        driver.Renderer.Target = renderer!;
+                        driver.Scope.Target = _model;
+                        driver.BlendShape.Value = shape;
+                        driver.Weight.Value = (data["blendShapeValue"]?.Float(100f) ?? 100f) / 100f * scale;
+                        driver.FadeTime.Value = fade;
+                        driver.Priority.Value = priority;
+                        _carried++;
+                        return;
+                    }
                 case "MaterialPropertyAction":
                     MaterialProperty(data, on, scale, host);
                     return;
                 case "MaterialAction":
-                {
-                    if (scale < 0.5f)
-                        return;
-                    var guid = UnityVrcFury.Guid(data["mat"]);
-                    var holder = Component(data["renderer"]) ?? Object(data["obj"]);
-                    var materials = holder != null ? MaterialSlotsOf(holder) : new List<AssetRef<MaterialAsset>>();
-                    int index = data["materialIndex"]?.Int() ?? 0;
-                    var material = guid != null ? _materialFor?.Invoke(guid) : null;
-                    if (material == null || index < 0 || index >= materials.Count)
                     {
-                        Skip("material swaps");
-                        return;
-                    }
-                    var materialSlot = materials[index];
-                    var key = ((IWorldElement)materialSlot, "material");
-                    if (_switches.TryGetValue(key, out var existing) && existing is MaterialSwitchDriver shared)
-                    {
-                        shared.AddSwitch(on, material);
+                        if (scale < 0.5f)
+                            return;
+                        var guid = UnityVrcFury.Guid(data["mat"]);
+                        var holder = Component(data["renderer"]) ?? Object(data["obj"]);
+                        var materials = holder != null ? MaterialSlotsOf(holder) : new List<AssetRef<MaterialAsset>>();
+                        int index = data["materialIndex"]?.Int() ?? 0;
+                        var material = guid != null ? _materialFor?.Invoke(guid) : null;
+                        if (material == null || index < 0 || index >= materials.Count)
+                        {
+                            Skip("material swaps");
+                            return;
+                        }
+                        var materialSlot = materials[index];
+                        var key = ((IWorldElement)materialSlot, "material");
+                        if (_switches.TryGetValue(key, out var existing) && existing is MaterialSwitchDriver shared)
+                        {
+                            shared.AddSwitch(on, material);
+                            _carried++;
+                            return;
+                        }
+                        if (materialSlot.IsDriven)
+                        {
+                            Skip("material swaps on a slot something else drives");
+                            return;
+                        }
+                        var swap = host.AttachComponent<MaterialSwitchDriver>();
+                        swap.OffMaterial.Target = materialSlot.Target;
+                        swap.OnMaterial.Target = material;
+                        swap.AddSwitch(on, material);
+                        swap.AddSlot(materialSlot);
+                        _switches[key] = swap;
                         _carried++;
                         return;
                     }
-                    if (materialSlot.IsDriven)
-                    {
-                        Skip("material swaps on a slot something else drives");
-                        return;
-                    }
-                    var swap = host.AttachComponent<MaterialSwitchDriver>();
-                    swap.OffMaterial.Target = materialSlot.Target;
-                    swap.OnMaterial.Target = material;
-                    swap.AddSwitch(on, material);
-                    swap.AddSlot(materialSlot);
-                    _switches[key] = swap;
-                    _carried++;
-                    return;
-                }
                 case "AnimationClipAction":
-                {
-                    var clip = ActionClip(data["clip"]);
-                    if (clip == null)
                     {
-                        Skip("animation clips not in the package");
+                        var clip = ActionClip(data["clip"]);
+                        if (clip == null)
+                        {
+                            Skip("animation clips not in the package");
+                            return;
+                        }
+                        var pose = new UnityPose();
+                        pose.Add(clip, sampled ? scale * clip.Length : 0f, play: !sampled);
+                        ApplyPose(pose, new UnityPose(), on, amount, priority, fade, host);
                         return;
                     }
-                    var pose = new UnityPose();
-                    pose.Add(clip, sampled ? scale * clip.Length : 0f, play: !sampled);
-                    ApplyPose(pose, new UnityPose(), on, amount, priority, fade, host);
-                    return;
-                }
                 case "WorldDropAction":
-                {
-                    if (Object(data["obj"]) is { } target)
-                        WorldDrop(target, on, host);
-                    else
-                        Skip("actions on objects not in the package");
-                    return;
-                }
+                    {
+                        if (Object(data["obj"]) is { } target)
+                            WorldDrop(target, on, host);
+                        else
+                            Skip("actions on objects not in the package");
+                        return;
+                    }
                 case "BlockBlinkingAction":
                 case "BlockVisemesAction":
                     if (scale < 0.5f)

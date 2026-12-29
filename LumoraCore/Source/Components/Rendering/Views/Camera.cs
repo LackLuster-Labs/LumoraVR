@@ -117,18 +117,18 @@ public class Camera : ImplementableComponent
     {
         base.OnInit();
 
-        FieldOfView.Value        = 60f;
-        OrthographicSize.Value   = 5f;
-        NearClip.Value           = 0.05f;
+        FieldOfView.Value = 60f;
+        OrthographicSize.Value = 5f;
+        NearClip.Value = 0.05f;
         // 1 km clips the far side of big worlds out of mirrors and camera feeds
-        FarClip.Value            = 4096f;
-        BackgroundColor.Value    = new color(0.2f, 0.2f, 0.2f, 1f);
-        CullingMask.Value        = -1;
-        RenderShadows.Value      = true;
+        FarClip.Value = 4096f;
+        BackgroundColor.Value = new color(0.2f, 0.2f, 0.2f, 1f);
+        CullingMask.Value = -1;
+        RenderShadows.Value = true;
         UseOcclusionCulling.Value = true;
-        AllowMSAA.Value          = true;
+        AllowMSAA.Value = true;
         RenderPostProcessing.Value = true;
-        RotationOffset.Value     = floatQ.Identity;
+        RotationOffset.Value = floatQ.Identity;
     }
 
     // 0 with no render target, the gizmo uses its own display aspect then

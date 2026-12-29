@@ -479,39 +479,39 @@ internal sealed class LoomParser
             case "repeat":
             case "for":
             case "foreach":
-            {
-                var keyword = Take().Text;
-                var call = KeywordCall(keyword, needsArguments: true);
-                var node = new LoomNodeStatement { Keyword = keyword, Call = call };
-                if (AcceptWord("as"))
-                    node.Alias = Symbol("a name");
-                node.Main = Block();
-                statement = node;
-                break;
-            }
+                {
+                    var keyword = Take().Text;
+                    var call = KeywordCall(keyword, needsArguments: true);
+                    var node = new LoomNodeStatement { Keyword = keyword, Call = call };
+                    if (AcceptWord("as"))
+                        node.Alias = Symbol("a name");
+                    node.Main = Block();
+                    statement = node;
+                    break;
+                }
             case "sequence":
             case "waiting":
-            {
-                var keyword = Take().Text;
-                var call = KeywordCall(keyword, needsArguments: false);
-                var node = new LoomNodeStatement { Keyword = keyword, Call = call };
-                if (AcceptWord("as"))
-                    node.Alias = Symbol("a name");
-                Enter();
-                Expect(LoomTokenKind.LeftBrace, "'{'");
-                while (!Accept(LoomTokenKind.RightBrace))
-                    node.Steps.Add(Block());
-                Leave();
-                statement = node;
-                break;
-            }
+                {
+                    var keyword = Take().Text;
+                    var call = KeywordCall(keyword, needsArguments: false);
+                    var node = new LoomNodeStatement { Keyword = keyword, Call = call };
+                    if (AcceptWord("as"))
+                        node.Alias = Symbol("a name");
+                    Enter();
+                    Expect(LoomTokenKind.LeftBrace, "'{'");
+                    while (!Accept(LoomTokenKind.RightBrace))
+                        node.Steps.Add(Block());
+                    Leave();
+                    statement = node;
+                    break;
+                }
             case "pulse":
-            {
-                Take();
-                Expect(LoomTokenKind.Semicolon, "';'");
-                statement = new LoomNodeStatement { Keyword = "pulse" };
-                break;
-            }
+                {
+                    Take();
+                    Expect(LoomTokenKind.Semicolon, "';'");
+                    statement = new LoomNodeStatement { Keyword = "pulse" };
+                    break;
+                }
             case "goto":
                 Take();
                 var target = Target();
@@ -519,25 +519,25 @@ internal sealed class LoomParser
                 statement = new LoomGotoStatement { Target = target };
                 break;
             case "return":
-            {
-                Take();
-                var node = new LoomReturnStatement();
-                if (Peek.Kind == LoomTokenKind.LeftParen)
-                    Arguments(node.Arguments);
-                Expect(LoomTokenKind.Semicolon, "';'");
-                statement = node;
-                break;
-            }
+                {
+                    Take();
+                    var node = new LoomReturnStatement();
+                    if (Peek.Kind == LoomTokenKind.LeftParen)
+                        Arguments(node.Arguments);
+                    Expect(LoomTokenKind.Semicolon, "';'");
+                    statement = node;
+                    break;
+                }
             case "var":
-            {
-                Take();
-                var alias = Symbol("a name");
-                Expect(LoomTokenKind.Equals, "'='");
-                var node = CallStatement(alias);
-                node.UsesVar = true;
-                statement = node;
-                break;
-            }
+                {
+                    Take();
+                    var alias = Symbol("a name");
+                    Expect(LoomTokenKind.Equals, "'='");
+                    var node = CallStatement(alias);
+                    node.UsesVar = true;
+                    statement = node;
+                    break;
+                }
             default:
                 statement = PeekAt(1).Kind switch
                 {
@@ -825,15 +825,15 @@ internal sealed class LoomParser
                         Take();
                         return new LoomLiteral { Kind = LoomLiteralKind.Null };
                     case "ref":
-                    {
-                        Take();
-                        Expect(LoomTokenKind.LeftParen, "'('");
-                        var slot = Expect(LoomTokenKind.Number, "a binding number");
-                        if (!int.TryParse(slot.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int index))
-                            throw new LoomSyntaxException(slot.Span, "a binding number is a whole number");
-                        Expect(LoomTokenKind.RightParen, "')'");
-                        return new LoomLiteral { Kind = LoomLiteralKind.Binding, Binding = index };
-                    }
+                        {
+                            Take();
+                            Expect(LoomTokenKind.LeftParen, "'('");
+                            var slot = Expect(LoomTokenKind.Number, "a binding number");
+                            if (!int.TryParse(slot.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int index))
+                                throw new LoomSyntaxException(slot.Span, "a binding number is a whole number");
+                            Expect(LoomTokenKind.RightParen, "')'");
+                            return new LoomLiteral { Kind = LoomLiteralKind.Binding, Binding = index };
+                        }
                 }
                 return new LoomNameExpression { Name = Symbol("a name") };
         }

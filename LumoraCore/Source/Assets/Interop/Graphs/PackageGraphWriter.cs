@@ -302,49 +302,49 @@ internal sealed class PackageGraphWriter
                     return GraphValue.Of((double)digits);
                 return GraphValue.Of(PackageTextMarkup.Translate(text));
             case DataTreeList list:
-            {
-                if ((type == null || type.LaneCount == list.Count * list.Count) && Rows(list) is { } matrix)
-                    return GraphValue.Of(matrix);
-                bool whole = WholeLanes(type);
-                var numbers = new List<double>();
-                foreach (var item in list)
                 {
-                    object? lane = (item as DataTreeValue)?.Value;
-                    // a bool vector keeps bools for lanes, which a graph spells 1 and 0
-                    if (lane is bool flag)
-                        numbers.Add(flag ? 1d : 0d);
-                    // a long, uint or ulong lane rides on an int one as its low 32 bits
-                    else if (whole && LowBits(lane) is { } bits)
-                        numbers.Add(bits);
-                    else if (lane is IConvertible number and not string)
-                        numbers.Add(Convert.ToDouble(number, CultureInfo.InvariantCulture));
-                    else
-                        break;
-                }
-                // a color32 is four bytes, read as a color the package's way
-                if (their == "color32" && numbers.Count == 4)
-                {
-                    for (int i = 0; i < 4; i++)
-                        numbers[i] = (double)(float)((float)numbers[i] * 0.003921569f);
-                    return GraphValue.Of(numbers.ToArray());
-                }
-                for (int i = 0; i < numbers.Count; i++)
-                {
-                    if (double.IsNaN(numbers[i]))
-                        return null;
-                    numbers[i] = Finite(numbers[i]);
-                }
-                // colours name their profile last, ours hold sRGB, so Linear gets converted
-                if (numbers.Count >= 3 && IsLinearProfile(list))
-                {
-                    for (int i = 0; i < 3; i++)
+                    if ((type == null || type.LaneCount == list.Count * list.Count) && Rows(list) is { } matrix)
+                        return GraphValue.Of(matrix);
+                    bool whole = WholeLanes(type);
+                    var numbers = new List<double>();
+                    foreach (var item in list)
                     {
-                        float lane = (float)numbers[i];
-                        numbers[i] = lane < 0f ? -ColorSpace.LinearToGamma(-lane) : ColorSpace.LinearToGamma(lane);
+                        object? lane = (item as DataTreeValue)?.Value;
+                        // a bool vector keeps bools for lanes, which a graph spells 1 and 0
+                        if (lane is bool flag)
+                            numbers.Add(flag ? 1d : 0d);
+                        // a long, uint or ulong lane rides on an int one as its low 32 bits
+                        else if (whole && LowBits(lane) is { } bits)
+                            numbers.Add(bits);
+                        else if (lane is IConvertible number and not string)
+                            numbers.Add(Convert.ToDouble(number, CultureInfo.InvariantCulture));
+                        else
+                            break;
                     }
+                    // a color32 is four bytes, read as a color the package's way
+                    if (their == "color32" && numbers.Count == 4)
+                    {
+                        for (int i = 0; i < 4; i++)
+                            numbers[i] = (double)(float)((float)numbers[i] * 0.003921569f);
+                        return GraphValue.Of(numbers.ToArray());
+                    }
+                    for (int i = 0; i < numbers.Count; i++)
+                    {
+                        if (double.IsNaN(numbers[i]))
+                            return null;
+                        numbers[i] = Finite(numbers[i]);
+                    }
+                    // colours name their profile last, ours hold sRGB, so Linear gets converted
+                    if (numbers.Count >= 3 && IsLinearProfile(list))
+                    {
+                        for (int i = 0; i < 3; i++)
+                        {
+                            float lane = (float)numbers[i];
+                            numbers[i] = lane < 0f ? -ColorSpace.LinearToGamma(-lane) : ColorSpace.LinearToGamma(lane);
+                        }
+                    }
+                    return numbers.Count > 0 ? GraphValue.Of(numbers.ToArray()) : null;
                 }
-                return numbers.Count > 0 ? GraphValue.Of(numbers.ToArray()) : null;
-            }
             case double[] lanes:
                 return GraphValue.Of(lanes);
             // past 2^53 a double cant hold a ulong and a ulong port refuses the nearest one, so pass the digits as text ffs
@@ -353,10 +353,10 @@ internal sealed class PackageGraphWriter
             case decimal wide when type?.Name == "ulong" && wide > 9007199254740992m && wide <= ulong.MaxValue && wide == decimal.Truncate(wide):
                 return GraphValue.Of(wide.ToString(CultureInfo.InvariantCulture));
             case IConvertible number:
-            {
-                double d = Convert.ToDouble(number, CultureInfo.InvariantCulture);
-                return double.IsNaN(d) ? null : GraphValue.Of(Finite(d));
-            }
+                {
+                    double d = Convert.ToDouble(number, CultureInfo.InvariantCulture);
+                    return double.IsNaN(d) ? null : GraphValue.Of(Finite(d));
+                }
         }
         return null;
     }

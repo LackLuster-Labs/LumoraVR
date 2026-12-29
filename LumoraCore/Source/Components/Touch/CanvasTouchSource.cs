@@ -366,7 +366,7 @@ public sealed class CanvasTouchSource : Component
         var root = HandRoot.Target ?? Slot?.Parent ?? Slot;
         if (root == null || root.IsDestroyed)
             return false;
-        if (ReferenceEquals(surfaceSlot, root) || surfaceSlot.IsDescendantOf(root) )
+        if (ReferenceEquals(surfaceSlot, root) || surfaceSlot.IsDescendantOf(root))
             return true;
 
         for (var current = surfaceSlot; current != null; current = current.Parent)

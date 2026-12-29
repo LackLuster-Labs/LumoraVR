@@ -679,84 +679,84 @@ public sealed class PackageScriptParser
             switch (Peek.Text)
             {
                 case "if":
-                {
-                    Take();
-                    var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.If, Line = line };
-                    Expect("(");
-                    statement.Expression = Expression();
-                    Expect(")");
-                    statement.Then = Statement();
-                    if (AcceptWord("else"))
-                        statement.Else = Statement();
-                    return statement;
-                }
-                case "while":
-                {
-                    Take();
-                    var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.While, Line = line };
-                    Expect("(");
-                    statement.Expression = Expression();
-                    Expect(")");
-                    statement.Body.Add(Statement());
-                    return statement;
-                }
-                case "do":
-                {
-                    Take();
-                    var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.Do, Line = line };
-                    statement.Body.Add(Statement());
-                    if (!AcceptWord("while"))
-                        throw Error("a do loop ends with while");
-                    Expect("(");
-                    statement.Expression = Expression();
-                    Expect(")");
-                    Expect(";");
-                    return statement;
-                }
-                case "for":
-                {
-                    Take();
-                    var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.For, Line = line };
-                    Expect("(");
-                    if (!Is(";"))
                     {
-                        if (TryLocalDeclaration() is { } declaration)
-                            statement.Initializers.Add(declaration);
-                        else
+                        Take();
+                        var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.If, Line = line };
+                        Expect("(");
+                        statement.Expression = Expression();
+                        Expect(")");
+                        statement.Then = Statement();
+                        if (AcceptWord("else"))
+                            statement.Else = Statement();
+                        return statement;
+                    }
+                case "while":
+                    {
+                        Take();
+                        var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.While, Line = line };
+                        Expect("(");
+                        statement.Expression = Expression();
+                        Expect(")");
+                        statement.Body.Add(Statement());
+                        return statement;
+                    }
+                case "do":
+                    {
+                        Take();
+                        var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.Do, Line = line };
+                        statement.Body.Add(Statement());
+                        if (!AcceptWord("while"))
+                            throw Error("a do loop ends with while");
+                        Expect("(");
+                        statement.Expression = Expression();
+                        Expect(")");
+                        Expect(";");
+                        return statement;
+                    }
+                case "for":
+                    {
+                        Take();
+                        var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.For, Line = line };
+                        Expect("(");
+                        if (!Is(";"))
+                        {
+                            if (TryLocalDeclaration() is { } declaration)
+                                statement.Initializers.Add(declaration);
+                            else
+                            {
+                                do
+                                    statement.Initializers.Add(new PackageScriptStatement { Kind = PackageScriptStatementKind.Expression, Line = line, Expression = Expression() });
+                                while (Accept(","));
+                            }
+                        }
+                        Expect(";");
+                        if (!Is(";"))
+                            statement.Expression = Expression();
+                        Expect(";");
+                        if (!Is(")"))
                         {
                             do
-                                statement.Initializers.Add(new PackageScriptStatement { Kind = PackageScriptStatementKind.Expression, Line = line, Expression = Expression() });
+                                statement.Increments.Add(Expression());
                             while (Accept(","));
                         }
+                        Expect(")");
+                        statement.Body.Add(Statement());
+                        return statement;
                     }
-                    Expect(";");
-                    if (!Is(";"))
-                        statement.Expression = Expression();
-                    Expect(";");
-                    if (!Is(")"))
-                    {
-                        do
-                            statement.Increments.Add(Expression());
-                        while (Accept(","));
-                    }
-                    Expect(")");
-                    statement.Body.Add(Statement());
-                    return statement;
-                }
                 case "foreach":
-                {
-                    Take();
-                    var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.Foreach, Line = line };
-                    Expect("(");
-                    statement.Type = TypeName();
-                    statement.Name = Identifier();
-                    if (!AcceptWord("in"))
-                        throw Error("foreach takes in");
-                    statement.Expression = Expression();
-                    Expect(")");
-                    statement.Body.Add(Statement());
-                    return statement;
-                }
+                    {
+                        Take();
+                        var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.Foreach, Line = line };
+                        Expect("(");
+                        statement.Type = TypeName();
+                        statement.Name = Identifier();
+                        if (!AcceptWord("in"))
+                            throw Error("foreach takes in");
+                        statement.Expression = Expression();
+                        Expect(")");
+                        statement.Body.Add(Statement());
+                        return statement;
+                    }
                 case "switch":
                     return Switch();
                 case "break":
@@ -768,23 +768,23 @@ public sealed class PackageScriptParser
                     Expect(";");
                     return new PackageScriptStatement { Kind = PackageScriptStatementKind.Continue, Line = line };
                 case "return":
-                {
-                    Take();
-                    var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.Return, Line = line };
-                    if (!Is(";"))
-                        statement.Expression = Expression();
-                    Expect(";");
-                    return statement;
-                }
+                    {
+                        Take();
+                        var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.Return, Line = line };
+                        if (!Is(";"))
+                            statement.Expression = Expression();
+                        Expect(";");
+                        return statement;
+                    }
                 case "throw":
-                {
-                    Take();
-                    var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.Throw, Line = line };
-                    if (!Is(";"))
-                        statement.Expression = Expression();
-                    Expect(";");
-                    return statement;
-                }
+                    {
+                        Take();
+                        var statement = new PackageScriptStatement { Kind = PackageScriptStatementKind.Throw, Line = line };
+                        if (!Is(";"))
+                            statement.Expression = Expression();
+                        Expect(";");
+                        return statement;
+                    }
                 case "try":
                 case "lock":
                 case "using":
@@ -1196,41 +1196,41 @@ public sealed class PackageScriptParser
             case "new":
                 return New();
             case "typeof":
-            {
-                Take();
-                Expect("(");
-                var type = TypeName();
-                Expect(")");
-                return new PackageScriptExpression { Kind = PackageScriptExpressionKind.TypeOf, Type = type, Line = line };
-            }
-            case "nameof":
-            {
-                Take();
-                Expect("(");
-                var inner = Expression();
-                Expect(")");
-                return new PackageScriptExpression { Kind = PackageScriptExpressionKind.NameOf, Left = inner, Line = line };
-            }
-            case "default":
-            {
-                Take();
-                var expression = new PackageScriptExpression { Kind = PackageScriptExpressionKind.Default, Line = line };
-                if (Accept("("))
                 {
-                    expression.Type = TypeName();
+                    Take();
+                    Expect("(");
+                    var type = TypeName();
                     Expect(")");
+                    return new PackageScriptExpression { Kind = PackageScriptExpressionKind.TypeOf, Type = type, Line = line };
                 }
-                return expression;
-            }
+            case "nameof":
+                {
+                    Take();
+                    Expect("(");
+                    var inner = Expression();
+                    Expect(")");
+                    return new PackageScriptExpression { Kind = PackageScriptExpressionKind.NameOf, Left = inner, Line = line };
+                }
+            case "default":
+                {
+                    Take();
+                    var expression = new PackageScriptExpression { Kind = PackageScriptExpressionKind.Default, Line = line };
+                    if (Accept("("))
+                    {
+                        expression.Type = TypeName();
+                        Expect(")");
+                    }
+                    return expression;
+                }
             case "checked":
             case "unchecked":
-            {
-                Take();
-                Expect("(");
-                var inner = Expression();
-                Expect(")");
-                return inner;
-            }
+                {
+                    Take();
+                    Expect("(");
+                    var inner = Expression();
+                    Expect(")");
+                    return inner;
+                }
             case "delegate":
                 throw Error("anonymous methods are not in the subset");
             case "out":

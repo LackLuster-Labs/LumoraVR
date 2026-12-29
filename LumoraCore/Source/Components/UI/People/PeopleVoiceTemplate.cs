@@ -86,8 +86,20 @@ internal sealed class PeopleVoiceTemplate : ListingRowTemplate
         var more = PeopleMessageMore.Build(row, _moreIcon, body);
         var voiceRow = new VoiceRow
         {
-            Owner = this, Bubble = SettingsUI.Rect(bubble), Panel = panel, Plate = plate, Play = play, Glyph = glyph, Stop = stopSlot,
-            StopMark = stop, Track = track, Fill = SettingsUI.Rect(fillSlot), FillPanel = fill, Length = length, Meta = meta, More = more,
+            Owner = this,
+            Bubble = SettingsUI.Rect(bubble),
+            Panel = panel,
+            Plate = plate,
+            Play = play,
+            Glyph = glyph,
+            Stop = stopSlot,
+            StopMark = stop,
+            Track = track,
+            Fill = SettingsUI.Rect(fillSlot),
+            FillPanel = fill,
+            Length = length,
+            Meta = meta,
+            More = more,
         };
         play.HoverEntered += _ => voiceRow.SetHovered(true);
         play.HoverExited += _ => voiceRow.SetHovered(false);

@@ -105,7 +105,7 @@ public class ToolContextActions : ContextMenuOffer
                         grabber.Release(heldGrabbable);
                         hand.EquipToolItem(equipTarget);
                     }
-                    : null,
+                : null,
             });
             break; // one equip item even if several tools are held
         }

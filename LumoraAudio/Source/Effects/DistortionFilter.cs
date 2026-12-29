@@ -127,12 +127,12 @@ public sealed class DistortionFilter : IAudioDspFilter
             case DistortionCurve.Tube:
                 return (DspMath.Tanh(x + TubeBias) - TubeOffset) * TubeScale;
             case DistortionCurve.Foldback:
-            {
-                // triangle through the origin, slope 1, past full scale the wave reflects back in
-                float t = (x + 1f) * 0.25f;
-                t -= MathF.Floor(t);
-                return 1f - MathF.Abs(4f * t - 2f);
-            }
+                {
+                    // triangle through the origin, slope 1, past full scale the wave reflects back in
+                    float t = (x + 1f) * 0.25f;
+                    t -= MathF.Floor(t);
+                    return 1f - MathF.Abs(4f * t - 2f);
+                }
             default:
                 return DspMath.Tanh(x);
         }
@@ -294,23 +294,23 @@ public sealed class DistortionFilter : IAudioDspFilter
         switch (mode)
         {
             case DistortionOversampling.Four:
-            {
-                Pipeline p = leftSide ? _fourLeft : _fourRight;
-                p.FirstUp.Process(ring[write] * drive, out float a, out float b);
-                float held = p.Held;
-                p.Held = b;
-                p.SecondUp.Process(held, out float p0, out float p1);
-                float e0 = p.SecondDown.Process(Curve(p0, curveT), Curve(p1, curveT));
-                p.SecondUp.Process(a, out float q0, out float q1);
-                float e1 = p.SecondDown.Process(Curve(q0, curveT), Curve(q1, curveT));
-                return p.FirstDown.Process(e0, e1);
-            }
+                {
+                    Pipeline p = leftSide ? _fourLeft : _fourRight;
+                    p.FirstUp.Process(ring[write] * drive, out float a, out float b);
+                    float held = p.Held;
+                    p.Held = b;
+                    p.SecondUp.Process(held, out float p0, out float p1);
+                    float e0 = p.SecondDown.Process(Curve(p0, curveT), Curve(p1, curveT));
+                    p.SecondUp.Process(a, out float q0, out float q1);
+                    float e1 = p.SecondDown.Process(Curve(q0, curveT), Curve(q1, curveT));
+                    return p.FirstDown.Process(e0, e1);
+                }
             case DistortionOversampling.Two:
-            {
-                Pipeline p = leftSide ? _twoLeft : _twoRight;
-                p.FirstUp.Process(ring[(write - TwoTimesPad) & (RingSize - 1)] * drive, out float a, out float b);
-                return p.FirstDown.Process(Curve(a, curveT), Curve(b, curveT));
-            }
+                {
+                    Pipeline p = leftSide ? _twoLeft : _twoRight;
+                    p.FirstUp.Process(ring[(write - TwoTimesPad) & (RingSize - 1)] * drive, out float a, out float b);
+                    return p.FirstDown.Process(Curve(a, curveT), Curve(b, curveT));
+                }
             default:
                 return Curve(ring[(write - Latency) & (RingSize - 1)] * drive, curveT);
         }

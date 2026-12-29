@@ -301,11 +301,11 @@ public sealed partial class GroupsScreen
                 JoinGroup(target, fromList);
                 break;
             case GroupAction.DeclineInvite:
-            {
-                string me = MyId;
-                RunAction(c => c.WithdrawGroupInvite(target, me), LoadList, fromList);
-                break;
-            }
+                {
+                    string me = MyId;
+                    RunAction(c => c.WithdrawGroupInvite(target, me), LoadList, fromList);
+                    break;
+                }
             case GroupAction.Leave:
                 Ask(GroupsLocale.LeaveTitle(GroupName(target)), GroupsLocale.LeaveMessage, GroupsLocale.Leave,
                     () => RunAction(c => c.LeaveGroup(target), () =>

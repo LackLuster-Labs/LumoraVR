@@ -11,5 +11,5 @@ public sealed class HueSaturationValue : ShaderNode
 {
     [Glsl("vec4(lm_hue_saturation_value({color}.rgb, {hue}, {saturation}, {value}, {factor}), {color}.a)", Needs = new[] { "lm_hue_saturation_value" })]
     [return: Port("result")]
-    public static color Run([GlslDefault("vec4(1.0)")] [Port("color")] color source, float hue = 0.5f, float saturation = 1f, float value = 1f, float factor = 1f) => throw GpuOnly;
+    public static color Run([GlslDefault("vec4(1.0)")][Port("color")] color source, float hue = 0.5f, float saturation = 1f, float value = 1f, float factor = 1f) => throw GpuOnly;
 }

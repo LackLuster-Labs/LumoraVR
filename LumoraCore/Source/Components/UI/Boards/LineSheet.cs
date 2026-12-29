@@ -382,81 +382,81 @@ internal sealed class LineSheet : ILineHolder
         switch (exit)
         {
             case LineExit.Enter:
-            {
-                if (kind != TickKind.None && words.Length == 0)
                 {
-                    // enter on an empty tick box ends the list and leaves a plain line
-                    _lines[at] = string.Empty;
+                    if (kind != TickKind.None && words.Length == 0)
+                    {
+                        // enter on an empty tick box ends the list and leaves a plain line
+                        _lines[at] = string.Empty;
+                        Say();
+                        return true;
+                    }
+                    int to = System.Math.Clamp(field.CaretIndex, 0, words.Length);
+                    int from = field.SelectionAnchor is >= 0 and var anchor ? System.Math.Clamp(anchor, 0, words.Length) : to;
+                    (from, to) = (System.Math.Min(from, to), System.Math.Max(from, to));
+                    _lines[at] = TickText.Write(kind, words[..from]);
+                    _lines.Insert(at + 1, TickText.Write(kind == TickKind.None ? TickKind.None : TickKind.Open, words[to..]));
+                    _ids.Insert(at + 1, _next++);
+                    row.Retype(words[..from], from, from);
                     Say();
+                    Go(_ids[at + 1], Landing.At, 0);
                     return true;
                 }
-                int to = System.Math.Clamp(field.CaretIndex, 0, words.Length);
-                int from = field.SelectionAnchor is >= 0 and var anchor ? System.Math.Clamp(anchor, 0, words.Length) : to;
-                (from, to) = (System.Math.Min(from, to), System.Math.Max(from, to));
-                _lines[at] = TickText.Write(kind, words[..from]);
-                _lines.Insert(at + 1, TickText.Write(kind == TickKind.None ? TickKind.None : TickKind.Open, words[to..]));
-                _ids.Insert(at + 1, _next++);
-                row.Retype(words[..from], from, from);
-                Say();
-                Go(_ids[at + 1], Landing.At, 0);
-                return true;
-            }
             case LineExit.Back:
-            {
-                if (kind != TickKind.None)
                 {
-                    _lines[at] = words;
-                    Say();
+                    if (kind != TickKind.None)
+                    {
+                        _lines[at] = words;
+                        Say();
+                        return true;
+                    }
+                    int before = Beside(at, -1);
+                    if (before < 0)
+                        return true;
+                    if (before == at - 1)
+                    {
+                        var above = TickText.Read(_lines[before], out string head);
+                        _lines[before] = TickText.Write(above, head + words);
+                        _lines.RemoveAt(at);
+                        _ids.RemoveAt(at);
+                        Say();
+                        Go(_ids[before], Landing.At, head.Length);
+                    }
+                    else
+                        Go(_ids[before], Landing.At, int.MaxValue);
                     return true;
                 }
-                int before = Beside(at, -1);
-                if (before < 0)
-                    return true;
-                if (before == at - 1)
-                {
-                    var above = TickText.Read(_lines[before], out string head);
-                    _lines[before] = TickText.Write(above, head + words);
-                    _lines.RemoveAt(at);
-                    _ids.RemoveAt(at);
-                    Say();
-                    Go(_ids[before], Landing.At, head.Length);
-                }
-                else
-                    Go(_ids[before], Landing.At, int.MaxValue);
-                return true;
-            }
             case LineExit.Delete:
-            {
-                if (Beside(at, 1) != at + 1)
+                {
+                    if (Beside(at, 1) != at + 1)
+                        return true;
+                    TickText.Read(_lines[at + 1], out string tail);
+                    _lines[at] = TickText.Write(kind, words + tail);
+                    _lines.RemoveAt(at + 1);
+                    _ids.RemoveAt(at + 1);
+                    Say();
+                    row.Retype(words + tail, words.Length, words.Length);
                     return true;
-                TickText.Read(_lines[at + 1], out string tail);
-                _lines[at] = TickText.Write(kind, words + tail);
-                _lines.RemoveAt(at + 1);
-                _ids.RemoveAt(at + 1);
-                Say();
-                row.Retype(words + tail, words.Length, words.Length);
-                return true;
-            }
+                }
             case LineExit.Left:
             case LineExit.Right:
-            {
-                int next = Beside(at, exit == LineExit.Left ? -1 : 1);
-                if (next >= 0)
-                    Go(_ids[next], Landing.At, exit == LineExit.Left ? int.MaxValue : 0);
-                return true;
-            }
-            default:
-            {
-                bool up = exit == LineExit.Up;
-                if (row.Step(up, out float x))
+                {
+                    int next = Beside(at, exit == LineExit.Left ? -1 : 1);
+                    if (next >= 0)
+                        Go(_ids[next], Landing.At, exit == LineExit.Left ? int.MaxValue : 0);
                     return true;
-                int next = Beside(at, up ? -1 : 1);
-                if (next >= 0)
-                    Go(_ids[next], up ? Landing.LastRow : Landing.FirstRow, 0, x);
-                else if (up)
-                    Before?.Invoke();
-                return true;
-            }
+                }
+            default:
+                {
+                    bool up = exit == LineExit.Up;
+                    if (row.Step(up, out float x))
+                        return true;
+                    int next = Beside(at, up ? -1 : 1);
+                    if (next >= 0)
+                        Go(_ids[next], up ? Landing.LastRow : Landing.FirstRow, 0, x);
+                    else if (up)
+                        Before?.Invoke();
+                    return true;
+                }
         }
     }
 

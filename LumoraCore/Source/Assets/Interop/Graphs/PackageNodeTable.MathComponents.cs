@@ -313,15 +313,15 @@ internal static partial class PackageNodeTable
     private static void Eases()
     {
         foreach (var direction in new[] { "In", "Out", "InOut" })
-        foreach (var curve in new[] { "Bounce", "Circular", "Cubic", "Elastic", "Exponential", "Quadratic", "Quartic", "Quintic", "Rebound", "Sine" })
-        foreach (var (precision, type) in new[] { ("Float", "float"), ("Double", "double") })
-        {
-            string cls = $"Ease{direction}{curve}{precision}";
-            if (Has(cls))
-                continue;
-            string d = direction, c = curve, t = type;
-            On(cls, s => Ease(s, c, d, t));
-        }
+            foreach (var curve in new[] { "Bounce", "Circular", "Cubic", "Elastic", "Exponential", "Quadratic", "Quartic", "Quintic", "Rebound", "Sine" })
+                foreach (var (precision, type) in new[] { ("Float", "float"), ("Double", "double") })
+                {
+                    string cls = $"Ease{direction}{curve}{precision}";
+                    if (Has(cls))
+                        continue;
+                    string d = direction, c = curve, t = type;
+                    On(cls, s => Ease(s, c, d, t));
+                }
     }
 
     private static void Ease(PackageNodeScope s, string curve, string direction, string type)

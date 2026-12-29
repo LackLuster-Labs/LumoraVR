@@ -34,19 +34,19 @@ public static class LaneCodec
             case ScriptTypeKind.Float: return ToFloat(lanes[0]);
             case ScriptTypeKind.Double: return ToDouble(lanes[0]);
             case ScriptTypeKind.Vector:
-            {
-                var boxed = Activator.CreateInstance(type.ClrType)!;
-                for (int i = 0; i < type.Leaves.Length; i++)
-                    type.Leaves[i].Set(boxed, type.Leaves[i].FromRaw(lanes[i]));
-                return boxed;
-            }
+                {
+                    var boxed = Activator.CreateInstance(type.ClrType)!;
+                    for (int i = 0; i < type.Leaves.Length; i++)
+                        type.Leaves[i].Set(boxed, type.Leaves[i].FromRaw(lanes[i]));
+                    return boxed;
+                }
             case ScriptTypeKind.Coded:
                 return type.Codec!.Unpack(lanes);
             default:
-            {
-                var value = context?.GetLive(ToInt(lanes[0]));
-                return value != null && type.ClrType.IsInstanceOfType(value) ? value : null;
-            }
+                {
+                    var value = context?.GetLive(ToInt(lanes[0]));
+                    return value != null && type.ClrType.IsInstanceOfType(value) ? value : null;
+                }
         }
     }
 
@@ -60,12 +60,12 @@ public static class LaneCodec
             case ScriptTypeKind.Float: lanes[0] = FromFloat(value is float single ? single : 0f); break;
             case ScriptTypeKind.Double: lanes[0] = FromDouble(value is double precise ? precise : 0d); break;
             case ScriptTypeKind.Vector:
-            {
-                var boxed = value ?? Activator.CreateInstance(type.ClrType)!;
-                for (int i = 0; i < type.Leaves.Length; i++)
-                    lanes[i] = type.Leaves[i].ToRaw(type.Leaves[i].Get(boxed));
-                break;
-            }
+                {
+                    var boxed = value ?? Activator.CreateInstance(type.ClrType)!;
+                    for (int i = 0; i < type.Leaves.Length; i++)
+                        lanes[i] = type.Leaves[i].ToRaw(type.Leaves[i].Get(boxed));
+                    break;
+                }
             case ScriptTypeKind.Coded:
                 type.Codec!.Pack(value, lanes);
                 break;

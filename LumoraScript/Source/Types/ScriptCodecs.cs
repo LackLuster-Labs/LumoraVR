@@ -112,20 +112,20 @@ public static class ScriptCodecs
         switch (System.Runtime.CompilerServices.Unsafe.SizeOf<TEnum>())
         {
             case 1:
-            {
-                byte narrow = unchecked((byte)bits);
-                return System.Runtime.CompilerServices.Unsafe.As<byte, TEnum>(ref narrow);
-            }
+                {
+                    byte narrow = unchecked((byte)bits);
+                    return System.Runtime.CompilerServices.Unsafe.As<byte, TEnum>(ref narrow);
+                }
             case 2:
-            {
-                short narrow = unchecked((short)bits);
-                return System.Runtime.CompilerServices.Unsafe.As<short, TEnum>(ref narrow);
-            }
+                {
+                    short narrow = unchecked((short)bits);
+                    return System.Runtime.CompilerServices.Unsafe.As<short, TEnum>(ref narrow);
+                }
             case 4:
-            {
-                int narrow = unchecked((int)bits);
-                return System.Runtime.CompilerServices.Unsafe.As<int, TEnum>(ref narrow);
-            }
+                {
+                    int narrow = unchecked((int)bits);
+                    return System.Runtime.CompilerServices.Unsafe.As<int, TEnum>(ref narrow);
+                }
             default:
                 return System.Runtime.CompilerServices.Unsafe.As<long, TEnum>(ref bits);
         }

@@ -100,19 +100,19 @@ internal static class VertexReach
                 reach = MathF.Abs(Param(shaderMaterial, Names.DisplaceMagnitude, 1f)) + MathF.Abs(Param(shaderMaterial, Names.DisplaceBias, 0f));
                 break;
             case Kind.DistanceLerp:
-            {
-                float lean = MathF.Max(1f, Vector(shaderMaterial, Names.LerpDirection).Length());
-                reach = MathF.Max(MathF.Abs(Param(shaderMaterial, Names.LerpFrom, 0f)), MathF.Abs(Param(shaderMaterial, Names.LerpTo, 0.25f))) * lean;
-                break;
-            }
+                {
+                    float lean = MathF.Max(1f, Vector(shaderMaterial, Names.LerpDirection).Length());
+                    reach = MathF.Max(MathF.Abs(Param(shaderMaterial, Names.LerpFrom, 0f)), MathF.Abs(Param(shaderMaterial, Names.LerpTo, 0.25f))) * lean;
+                    break;
+                }
             case Kind.DepthProjection:
-            {
-                var fov = shaderMaterial.GetShaderParameter(Names.FieldOfView);
-                var angles = fov.VariantType == Variant.Type.Vector2 ? fov.AsVector2() : new Vector2(1.0471976f, 0.5890486f);
-                float spread = 1f + MathF.Max(MathF.Abs(MathF.Tan(angles.X)), MathF.Abs(MathF.Tan(angles.Y)));
-                reach = MathF.Max(MathF.Abs(Param(shaderMaterial, Names.DepthFrom, 0f)), MathF.Abs(Param(shaderMaterial, Names.DepthTo, 1f))) * spread;
-                break;
-            }
+                {
+                    var fov = shaderMaterial.GetShaderParameter(Names.FieldOfView);
+                    var angles = fov.VariantType == Variant.Type.Vector2 ? fov.AsVector2() : new Vector2(1.0471976f, 0.5890486f);
+                    float spread = 1f + MathF.Max(MathF.Abs(MathF.Tan(angles.X)), MathF.Abs(MathF.Tan(angles.Y)));
+                    reach = MathF.Max(MathF.Abs(Param(shaderMaterial, Names.DepthFrom, 0f)), MathF.Abs(Param(shaderMaterial, Names.DepthTo, 1f))) * spread;
+                    break;
+                }
             case Kind.Fur:
                 // shells go out by the length and the push bends them about as far again
                 reach = 2f * MathF.Abs(Param(shaderMaterial, Names.FurLength, 0.05f));

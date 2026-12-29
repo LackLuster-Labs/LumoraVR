@@ -67,10 +67,10 @@ public static class ValueCardConversion
             case colorHDR c:
                 return $"({Number(c.r)}, {Number(c.g)}, {Number(c.b)}, {Number(c.a)})";
             case floatQ q:
-            {
-                var euler = q.ToEuler();
-                return $"({Degrees(euler.y)}°, {Degrees(euler.x)}°, {Degrees(euler.z)}°)";
-            }
+                {
+                    var euler = q.ToEuler();
+                    return $"({Degrees(euler.y)}°, {Degrees(euler.x)}°, {Degrees(euler.z)}°)";
+                }
             case IFormattable formattable:
                 return formattable.ToString(null, CultureInfo.InvariantCulture);
             default:

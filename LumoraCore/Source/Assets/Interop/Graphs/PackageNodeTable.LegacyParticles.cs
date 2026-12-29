@@ -26,34 +26,34 @@ internal static partial class PackageNodeTable
         {
             case "LegacyGravityAdapter" when StoredId(adapter.Data, "Target") is { } aimed
                 && s.Index.OwnerOf(aimed, out _) is ParticleForce force:
-            {
-                string scale = s.Add("Multiply", "float,float");
-                s.In("Value", scale, "a", 0d);
-                s.Set(scale, "b", -9.81d);
-                string down = s.Add("MakeVector", "float,float,float");
-                s.Set(down, "x", 0d);
-                s.Wire(scale, "result", down, "y");
-                s.Set(down, "z", 0d);
-                WriteModule(s, force.Force, down);
-                return true;
-            }
-            case "LegacyAlignmentSizingAdapter" when StoredId(adapter.Data, "VelocitySizeMultiplier") is { } aimed
-                && s.Index.OwnerOf(aimed, out _) is ParticleSizeOffsetBySpeed stretch:
-            {
-                if (DrawsMesh(s.Index, StoredId(adapter.Data, "ParticleMesh")))
                 {
-                    s.OpThrough("", "OnWritten");
+                    string scale = s.Add("Multiply", "float,float");
+                    s.In("Value", scale, "a", 0d);
+                    s.Set(scale, "b", -9.81d);
+                    string down = s.Add("MakeVector", "float,float,float");
+                    s.Set(down, "x", 0d);
+                    s.Wire(scale, "result", down, "y");
+                    s.Set(down, "z", 0d);
+                    WriteModule(s, force.Force, down);
                     return true;
                 }
-                string size = s.Add("Abs", "float");
-                s.In("Value", size, "value", 0d);
-                string along = s.Add("MakeVector", "float,float,float");
-                s.Set(along, "x", 0d);
-                s.Wire(size, "result", along, "y");
-                s.Set(along, "z", 0d);
-                WriteModule(s, stretch.VelocityMultiplier, along);
-                return true;
-            }
+            case "LegacyAlignmentSizingAdapter" when StoredId(adapter.Data, "VelocitySizeMultiplier") is { } aimed
+                && s.Index.OwnerOf(aimed, out _) is ParticleSizeOffsetBySpeed stretch:
+                {
+                    if (DrawsMesh(s.Index, StoredId(adapter.Data, "ParticleMesh")))
+                    {
+                        s.OpThrough("", "OnWritten");
+                        return true;
+                    }
+                    string size = s.Add("Abs", "float");
+                    s.In("Value", size, "value", 0d);
+                    string along = s.Add("MakeVector", "float,float,float");
+                    s.Set(along, "x", 0d);
+                    s.Wire(size, "result", along, "y");
+                    s.Set(along, "z", 0d);
+                    WriteModule(s, stretch.VelocityMultiplier, along);
+                    return true;
+                }
         }
         return false;
     }

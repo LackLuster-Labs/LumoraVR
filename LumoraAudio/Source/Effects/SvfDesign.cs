@@ -34,10 +34,10 @@ internal struct SvfDesign : IEquatable<SvfDesign>
             case BiquadFilterType.Notch:
                 return Of(g, k, 1.0, -k, 0.0);
             case BiquadFilterType.Peaking:
-            {
-                double bell = 1.0 / (q * a);
-                return Of(g, bell, 1.0, bell * (a * a - 1.0), 0.0);
-            }
+                {
+                    double bell = 1.0 / (q * a);
+                    return Of(g, bell, 1.0, bell * (a * a - 1.0), 0.0);
+                }
             case BiquadFilterType.LowShelf:
                 return Of(g / Math.Sqrt(a), k, 1.0, k * (a - 1.0), a * a - 1.0);
             case BiquadFilterType.HighShelf:

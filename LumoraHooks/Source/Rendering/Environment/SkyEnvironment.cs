@@ -109,7 +109,8 @@ public static class SkyEnvironment
     // not the scene files
     public static PostSettings CurrentPost { get; private set; } = new()
     {
-        Bloom = 0.5f, AmbientOcclusion = 1f,
+        Bloom = 0.5f,
+        AmbientOcclusion = 1f,
     };
 
     // loses to anything that carries a cubemap

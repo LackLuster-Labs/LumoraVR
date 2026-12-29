@@ -772,11 +772,11 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                     asset.SetUniform(name, new float2x2(new float2(v.x, v.y), new float2(v.z, v.w)));
                     break;
                 case ShaderUniformType.Mat3:
-                {
-                    var m = param.Matrix();
-                    asset.SetUniform(name, new float3x3(m.c0.xyz, m.c1.xyz, m.c2.xyz));
-                    break;
-                }
+                    {
+                        var m = param.Matrix();
+                        asset.SetUniform(name, new float3x3(m.c0.xyz, m.c1.xyz, m.c2.xyz));
+                        break;
+                    }
                 case ShaderUniformType.Mat4:
                     asset.SetUniform(name, param.Matrix());
                     break;

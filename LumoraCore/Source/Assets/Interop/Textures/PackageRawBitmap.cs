@@ -660,15 +660,15 @@ public static class PackageRawBitmap
             case PixelFormat.BGRA32:
                 return new color(p[2] / 255f, p[1] / 255f, p[0] / 255f, p[3] / 255f);
             case PixelFormat.RGB565:
-            {
-                int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
-                return new color((v & 0x1F) / 31f, ((v >> 5) & 0x3F) / 63f, ((v >> 11) & 0x1F) / 31f, 1f);
-            }
+                {
+                    int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
+                    return new color((v & 0x1F) / 31f, ((v >> 5) & 0x3F) / 63f, ((v >> 11) & 0x1F) / 31f, 1f);
+                }
             case PixelFormat.BGR565:
-            {
-                int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
-                return new color(((v >> 11) & 0x1F) / 31f, ((v >> 5) & 0x3F) / 63f, (v & 0x1F) / 31f, 1f);
-            }
+                {
+                    int v = BinaryPrimitives.ReadUInt16LittleEndian(p);
+                    return new color(((v >> 11) & 0x1F) / 31f, ((v >> 5) & 0x3F) / 63f, (v & 0x1F) / 31f, 1f);
+                }
             case PixelFormat.RGBAHalf:
                 return new color(ReadHalf(p, 0), ReadHalf(p, 2), ReadHalf(p, 4), ReadHalf(p, 6));
             case PixelFormat.ARGBHalf:

@@ -147,25 +147,25 @@ public static class DataTreeConverter
                 return ReadValue(reader);
 
             case NodeList:
-            {
-                var list = new DataTreeList();
-                int count = reader.Read7BitEncodedInt();
-                for (int i = 0; i < count; i++)
-                    list.Add(ReadNode(reader));
-                return list;
-            }
+                {
+                    var list = new DataTreeList();
+                    int count = reader.Read7BitEncodedInt();
+                    for (int i = 0; i < count; i++)
+                        list.Add(ReadNode(reader));
+                    return list;
+                }
 
             case NodeDictionary:
-            {
-                var dictionary = new DataTreeDictionary();
-                int count = reader.Read7BitEncodedInt();
-                for (int i = 0; i < count; i++)
                 {
-                    var key = reader.ReadString();
-                    dictionary.Add(key, ReadNode(reader));
+                    var dictionary = new DataTreeDictionary();
+                    int count = reader.Read7BitEncodedInt();
+                    for (int i = 0; i < count; i++)
+                    {
+                        var key = reader.ReadString();
+                        dictionary.Add(key, ReadNode(reader));
+                    }
+                    return dictionary;
                 }
-                return dictionary;
-            }
 
             default:
                 throw new InvalidDataException($"Unknown data-tree node type byte: {type}");

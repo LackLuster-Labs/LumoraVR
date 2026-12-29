@@ -176,23 +176,23 @@ public static class UnityFbxShapes
             case 'L': return reader.ReadInt64();
             case 'S':
             case 'R':
-            {
-                int length = reader.ReadInt32();
-                var bytes = reader.ReadBytes(length);
-                return type == 'S' ? Encoding.UTF8.GetString(bytes) : bytes;
-            }
+                {
+                    int length = reader.ReadInt32();
+                    var bytes = reader.ReadBytes(length);
+                    return type == 'S' ? Encoding.UTF8.GetString(bytes) : bytes;
+                }
             case 'f':
             case 'd':
             case 'l':
             case 'i':
             case 'b':
-            {
-                reader.ReadUInt32();
-                reader.ReadUInt32();
-                uint stored = reader.ReadUInt32();
-                reader.BaseStream.Position += stored;
-                return null;
-            }
+                {
+                    reader.ReadUInt32();
+                    reader.ReadUInt32();
+                    uint stored = reader.ReadUInt32();
+                    reader.BaseStream.Position += stored;
+                    return null;
+                }
             default:
                 throw new InvalidDataException("Unknown FBX property type " + type);
         }

@@ -55,16 +55,16 @@ internal static class ScriptGraphOverloads
         }
 
         foreach (var other in node.Board!.Nodes)
-        foreach (var wire in other.Inputs)
-        {
-            if (!ReferenceEquals(wire.Node.Target, node))
-                continue;
-            int output = candidate.OutputIndex(wire.NodePort.Value);
-            var consumer = other.Overload;
-            int input = consumer?.ConnectableInputIndex(wire.Port.Value) ?? -1;
-            if (output < 0 || input < 0 || !node.Language.Accepts(consumer!.Inputs[input].Type, candidate.Outputs[output].Type))
-                return false;
-        }
+            foreach (var wire in other.Inputs)
+            {
+                if (!ReferenceEquals(wire.Node.Target, node))
+                    continue;
+                int output = candidate.OutputIndex(wire.NodePort.Value);
+                var consumer = other.Overload;
+                int input = consumer?.ConnectableInputIndex(wire.Port.Value) ?? -1;
+                if (output < 0 || input < 0 || !node.Language.Accepts(consumer!.Inputs[input].Type, candidate.Outputs[output].Type))
+                    return false;
+            }
 
         foreach (var value in node.Values)
         {

@@ -2317,8 +2317,14 @@ public class ContextMenuSystem : Component
         var (rich, content) = LabelText(item);
         var built = new BuiltItem
         {
-            Item = item, Arc = arc, Button = button, Marked = MarkedAs(item), Choice = item.IsToggle && item.IsChoice,
-            On = item.IsToggle && item.IsToggled ? 1f : 0f, Rich = rich, Content = content,
+            Item = item,
+            Arc = arc,
+            Button = button,
+            Marked = MarkedAs(item),
+            Choice = item.IsToggle && item.IsChoice,
+            On = item.IsToggle && item.IsToggled ? 1f : 0f,
+            Rich = rich,
+            Content = content,
         };
         Colour(built);
         _builtItems.Add(built);

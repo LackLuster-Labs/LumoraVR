@@ -169,16 +169,16 @@ internal static class GraphReader
             case JsonValueKind.Array:
                 return GraphValue.Of(Numbers(element, where, limits.MaxNumbersPerValue));
             case JsonValueKind.Object:
-            {
-                int properties = 0;
-                foreach (var _ in element.EnumerateObject())
-                    properties++;
-                if (properties != 1 || !element.TryGetProperty("binding", out var slot)
-                    || slot.ValueKind != JsonValueKind.Number || !slot.TryGetInt32(out int index)
-                    || index < 0)
-                    throw new GraphFormatException($"{where}: the only object value is {{\"binding\": n}}");
-                return GraphValue.OfBinding(index);
-            }
+                {
+                    int properties = 0;
+                    foreach (var _ in element.EnumerateObject())
+                        properties++;
+                    if (properties != 1 || !element.TryGetProperty("binding", out var slot)
+                        || slot.ValueKind != JsonValueKind.Number || !slot.TryGetInt32(out int index)
+                        || index < 0)
+                        throw new GraphFormatException($"{where}: the only object value is {{\"binding\": n}}");
+                    return GraphValue.OfBinding(index);
+                }
             default:
                 throw new GraphFormatException($"{where}: unsupported value");
         }

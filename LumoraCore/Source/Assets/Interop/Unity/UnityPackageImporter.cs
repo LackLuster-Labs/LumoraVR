@@ -80,8 +80,19 @@ public static class UnityPackageImporter
                 case ".controller": case ".overridecontroller": report.AnimatorControllers++; break;
                 case ".cs": report.Scripts++; break;
                 case ".fbx": case ".obj": case ".dae": case ".blend": report.Models++; break;
-                case ".png": case ".jpg": case ".jpeg": case ".tga": case ".psd": case ".tif": case ".tiff": case ".exr": case ".bmp":
-                case ".gif": case ".dds": case ".hdr": case ".webp": report.Textures++; break;
+                case ".png":
+                case ".jpg":
+                case ".jpeg":
+                case ".tga":
+                case ".psd":
+                case ".tif":
+                case ".tiff":
+                case ".exr":
+                case ".bmp":
+                case ".gif":
+                case ".dds":
+                case ".hdr":
+                case ".webp": report.Textures++; break;
                 // a build tool's bake keeps its materials, clips and controllers inside asset files
                 case ".asset":
                     report.Materials += archive.ObjectCount(asset, 21);
@@ -185,7 +196,8 @@ public static class UnityPackageImporter
 
         var built = new Dictionary<string, MaterialProvider>(StringComparer.OrdinalIgnoreCase);
         var matcher = new SurfaceMatcher(candidate.MaterialsById, candidate.MaterialsByName, candidate.ActiveById, candidate.EnabledById,
-            candidate.ActiveByName, meta, plan, result, built) { KeptPaths = candidate.UnpackedPaths, KeptMeshes = candidate.UnpackedMeshes };
+            candidate.ActiveByName, meta, plan, result, built)
+        { KeptPaths = candidate.UnpackedPaths, KeptMeshes = candidate.UnpackedMeshes };
         Slot? nodeRoot = null;
         var settings = new ModelImportSettings
         {

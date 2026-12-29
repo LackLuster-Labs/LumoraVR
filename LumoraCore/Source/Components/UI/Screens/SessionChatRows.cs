@@ -99,8 +99,14 @@ internal sealed class SessionChatLineTemplate : ListingRowTemplate
         name.RichText.Value = false;
         return new LineRow
         {
-            Bubble = SettingsUI.Rect(bubble), Panel = panel, Text = text, TextRect = SettingsUI.Rect(text.Slot), Meta = meta,
-            Name = name, NameRect = SettingsUI.Rect(name.Slot), Link = ProfileLink.On(name),
+            Bubble = SettingsUI.Rect(bubble),
+            Panel = panel,
+            Text = text,
+            TextRect = SettingsUI.Rect(text.Slot),
+            Meta = meta,
+            Name = name,
+            NameRect = SettingsUI.Rect(name.Slot),
+            Link = ProfileLink.On(name),
         };
     }
 

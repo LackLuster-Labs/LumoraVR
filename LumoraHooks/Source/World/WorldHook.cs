@@ -240,7 +240,7 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
                         parentNode3D = parentHook.RequestNode3D();
                     }
 
-                        if (node3D.GetParent() == null)
+                    if (node3D.GetParent() == null)
                     {
                         parentNode3D.AddChild(node3D);
                         Lumora.Core.Logging.Logger.Debug($"WorldHook: Added orphaned slot '{slot.SlotName.Value}' to parent '{slot.Parent.SlotName.Value}'");

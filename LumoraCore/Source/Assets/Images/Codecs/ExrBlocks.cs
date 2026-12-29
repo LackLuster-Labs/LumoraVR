@@ -191,41 +191,41 @@ internal static class ExrBlocks
                 switch (channel.Type)
                 {
                     case ExrChannel.UInt:
-                    {
-                        int p0 = read, p1 = p0 + n, p2 = p1 + n, p3 = p2 + n;
-                        read = p3 + n;
-                        for (int j = 0; j < n; j++, o += 4)
                         {
-                            uint diff = (uint)(packedBytes[p0 + j] << 24 | packedBytes[p1 + j] << 16 | packedBytes[p2 + j] << 8 | packedBytes[p3 + j]);
-                            pixel += diff;
-                            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(o), pixel);
+                            int p0 = read, p1 = p0 + n, p2 = p1 + n, p3 = p2 + n;
+                            read = p3 + n;
+                            for (int j = 0; j < n; j++, o += 4)
+                            {
+                                uint diff = (uint)(packedBytes[p0 + j] << 24 | packedBytes[p1 + j] << 16 | packedBytes[p2 + j] << 8 | packedBytes[p3 + j]);
+                                pixel += diff;
+                                BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(o), pixel);
+                            }
+                            break;
                         }
-                        break;
-                    }
                     case ExrChannel.Half:
-                    {
-                        int p0 = read, p1 = p0 + n;
-                        read = p1 + n;
-                        for (int j = 0; j < n; j++, o += 2)
                         {
-                            uint diff = (uint)(packedBytes[p0 + j] << 8 | packedBytes[p1 + j]);
-                            pixel += diff;
-                            BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(o), (ushort)pixel);
+                            int p0 = read, p1 = p0 + n;
+                            read = p1 + n;
+                            for (int j = 0; j < n; j++, o += 2)
+                            {
+                                uint diff = (uint)(packedBytes[p0 + j] << 8 | packedBytes[p1 + j]);
+                                pixel += diff;
+                                BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(o), (ushort)pixel);
+                            }
+                            break;
                         }
-                        break;
-                    }
                     default:
-                    {
-                        int p0 = read, p1 = p0 + n, p2 = p1 + n;
-                        read = p2 + n;
-                        for (int j = 0; j < n; j++, o += 4)
                         {
-                            uint diff = (uint)(packedBytes[p0 + j] << 24 | packedBytes[p1 + j] << 16 | packedBytes[p2 + j] << 8);
-                            pixel += diff;
-                            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(o), pixel);
+                            int p0 = read, p1 = p0 + n, p2 = p1 + n;
+                            read = p2 + n;
+                            for (int j = 0; j < n; j++, o += 4)
+                            {
+                                uint diff = (uint)(packedBytes[p0 + j] << 24 | packedBytes[p1 + j] << 16 | packedBytes[p2 + j] << 8);
+                                pixel += diff;
+                                BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(o), pixel);
+                            }
+                            break;
                         }
-                        break;
-                    }
                 }
             }
         }

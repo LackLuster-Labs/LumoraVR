@@ -388,7 +388,7 @@ public static class BlockCompressor
             indices = ~indices;
         }
         ulong endpoints = (1UL << 6)
-            | ((ulong)(r0 >> 1) << 7)  | ((ulong)(r1 >> 1) << 14)
+            | ((ulong)(r0 >> 1) << 7) | ((ulong)(r1 >> 1) << 14)
             | ((ulong)(g0 >> 1) << 21) | ((ulong)(g1 >> 1) << 28)
             | ((ulong)(b0 >> 1) << 35) | ((ulong)(b1 >> 1) << 42)
             | (0x7fffUL << 49);

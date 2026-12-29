@@ -52,23 +52,23 @@ public static class ScriptJsonConvert
             case ScriptTypeKind.Double:
                 return ScriptJsonValue.Of(budget, value is double d ? d : 0d);
             case ScriptTypeKind.Vector:
-            {
-                value ??= type.DefaultValue;
-                var lanes = new ScriptJson[type.Leaves.Length];
-                for (int n = 0; n < lanes.Length; n++)
                 {
-                    lanes[n] = type.Leaves[n].Get(value!) switch
+                    value ??= type.DefaultValue;
+                    var lanes = new ScriptJson[type.Leaves.Length];
+                    for (int n = 0; n < lanes.Length; n++)
                     {
-                        float single => ScriptJsonValue.Of(budget, single),
-                        double precise => ScriptJsonValue.Of(budget, precise),
-                        int whole => ScriptJsonValue.Of(budget, (long)whole),
-                        long wide => ScriptJsonValue.Of(budget, wide),
-                        bool flag => ScriptJsonValue.Of(flag),
-                        _ => ScriptJsonValue.Null,
-                    };
+                        lanes[n] = type.Leaves[n].Get(value!) switch
+                        {
+                            float single => ScriptJsonValue.Of(budget, single),
+                            double precise => ScriptJsonValue.Of(budget, precise),
+                            int whole => ScriptJsonValue.Of(budget, (long)whole),
+                            long wide => ScriptJsonValue.Of(budget, wide),
+                            bool flag => ScriptJsonValue.Of(flag),
+                            _ => ScriptJsonValue.Null,
+                        };
+                    }
+                    return ScriptJsonArray.Of(budget, lanes);
                 }
-                return ScriptJsonArray.Of(budget, lanes);
-            }
             case ScriptTypeKind.Coded:
                 return FromCoded(budget, type, value ?? type.DefaultValue!);
         }

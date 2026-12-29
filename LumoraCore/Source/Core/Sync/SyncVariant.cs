@@ -345,20 +345,20 @@ public class SyncVariant : ConflictingSyncElement, ISyncMemberCopy
                 return new DataTreeValue(field.BoxedValue as IConvertible);
 
             case SyncList<SyncVariant> list:
-            {
-                var node = new DataTreeList();
-                foreach (var child in list)
-                    node.Add(child.ToRawDataTreeNode());
-                return node;
-            }
+                {
+                    var node = new DataTreeList();
+                    foreach (var child in list)
+                        node.Add(child.ToRawDataTreeNode());
+                    return node;
+                }
 
             case SyncElementDictionary<string, SyncVariant> dictionary:
-            {
-                var node = new DataTreeDictionary();
-                foreach (var (key, child) in dictionary)
-                    node.Add(key, child.ToRawDataTreeNode());
-                return node;
-            }
+                {
+                    var node = new DataTreeDictionary();
+                    foreach (var (key, child) in dictionary)
+                        node.Add(key, child.ToRawDataTreeNode());
+                    return node;
+                }
 
             default:
                 throw new NotSupportedException($"SyncVariant holds a {_element.GetType()}, which has no data tree form.");
@@ -379,35 +379,35 @@ public class SyncVariant : ConflictingSyncElement, ISyncMemberCopy
                 return;
 
             case DataTreeValue value:
-            {
-                // stored strings carry the format's '@' escaping, so read through Extract, not the raw value
-                if (value.Value is string)
                 {
-                    SetValue(value.Extract<string>());
+                    // stored strings carry the format's '@' escaping, so read through Extract, not the raw value
+                    if (value.Value is string)
+                    {
+                        SetValue(value.Extract<string>());
+                        return;
+                    }
+                    ElementType = typeof(Sync<>).MakeGenericType(value.Value!.GetType());
+                    ((IField)_element!).BoxedValue = value.Value;
                     return;
                 }
-                ElementType = typeof(Sync<>).MakeGenericType(value.Value!.GetType());
-                ((IField)_element!).BoxedValue = value.Value;
-                return;
-            }
 
             case DataTreeList list:
-            {
-                var elements = AsVariantList()!;
-                elements.Clear();
-                foreach (var child in list.Children)
-                    elements.Add().FromRawDataTreeNode(child);
-                return;
-            }
+                {
+                    var elements = AsVariantList()!;
+                    elements.Clear();
+                    foreach (var child in list.Children)
+                        elements.Add().FromRawDataTreeNode(child);
+                    return;
+                }
 
             case DataTreeDictionary dictionary:
-            {
-                var entries = AsVariantDictionary()!;
-                entries.Clear();
-                foreach (var (key, child) in dictionary.Children)
-                    entries.Add(key).FromRawDataTreeNode(child);
-                return;
-            }
+                {
+                    var entries = AsVariantDictionary()!;
+                    entries.Clear();
+                    foreach (var (key, child) in dictionary.Children)
+                        entries.Add(key).FromRawDataTreeNode(child);
+                    return;
+                }
 
             default:
                 throw new NotSupportedException($"SyncVariant cannot take a {node.GetType()}.");

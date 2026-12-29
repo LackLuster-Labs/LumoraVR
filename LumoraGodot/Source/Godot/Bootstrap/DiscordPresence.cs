@@ -51,7 +51,9 @@ public static class DiscordPresence
             },
             Party = new Party
             {
-                ID = identity, Size = users, Max = capacity,
+                ID = identity,
+                Size = users,
+                Max = capacity,
                 Privacy = isPublic ? Party.PrivacySetting.Public : Party.PrivacySetting.Private,
             },
         };

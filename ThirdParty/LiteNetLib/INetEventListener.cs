@@ -119,7 +119,7 @@ namespace LiteNetLib
         public event OnNtpResponseEvent NtpResponseEvent;
         public event OnPeerAddressChangedEvent PeerAddressChangedEvent;
 
-        public void ClearPeerConnectedEvent() =>  PeerConnectedEvent = null;
+        public void ClearPeerConnectedEvent() => PeerConnectedEvent = null;
         public void ClearPeerDisconnectedEvent() => PeerDisconnectedEvent = null;
         public void ClearNetworkErrorEvent() => NetworkErrorEvent = null;
         public void ClearNetworkReceiveEvent() => NetworkReceiveEvent = null;
@@ -183,7 +183,7 @@ namespace LiteNetLib
         public event OnDeliveryEvent DeliveryEvent;
         public event OnPeerAddressChangedEvent PeerAddressChangedEvent;
 
-        public void ClearPeerConnectedEvent() =>  PeerConnectedEvent = null;
+        public void ClearPeerConnectedEvent() => PeerConnectedEvent = null;
         public void ClearPeerDisconnectedEvent() => PeerDisconnectedEvent = null;
         public void ClearNetworkErrorEvent() => NetworkErrorEvent = null;
         public void ClearNetworkReceiveEvent() => NetworkReceiveEvent = null;

@@ -75,7 +75,7 @@ namespace LiteNetLib
         public byte ConnectionNumber
         {
             get => (byte)((RawData[0] & 0x60) >> 5);
-            set => RawData[0] = (byte) ((RawData[0] & 0x9F) | (value << 5));
+            set => RawData[0] = (byte)((RawData[0] & 0x9F) | (value << 5));
         }
 
         public ushort Sequence
@@ -86,7 +86,7 @@ namespace LiteNetLib
 
         public bool IsFragmented => (RawData[0] & 0x80) != 0;
 
-        public void MarkFragmented() => RawData[0] |= 0x80; 
+        public void MarkFragmented() => RawData[0] |= 0x80;
 
         public byte ChannelId
         {

@@ -290,8 +290,12 @@ internal sealed partial class PackageNodeIndex
                     return driver;
                 return Within(driver, within switch
                 {
-                    "NormalColor" => "RestColor", "HighlightColor" => "HoverColor", "PressColor" => "PushedColor",
-                    "TintColorMode" => "Blend", "ColorDrive" => "Target", _ => within,
+                    "NormalColor" => "RestColor",
+                    "HighlightColor" => "HoverColor",
+                    "PressColor" => "PushedColor",
+                    "TintColorMode" => "Blend",
+                    "ColorDrive" => "Target",
+                    _ => within,
                 });
             }
             if (worker is Component component)

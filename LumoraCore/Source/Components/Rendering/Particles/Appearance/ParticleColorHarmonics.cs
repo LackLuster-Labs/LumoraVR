@@ -151,37 +151,37 @@ public sealed class ParticleColorHarmonics : ParticleModuleBase
         switch (order)
         {
             case 1:
-            {
-                var sh = default(SphericalHarmonicsL1<colorHDR>);
-                for (int i = 0; i < SphericalHarmonicsL1<colorHDR>.Count; i++)
-                    sh[i] = values[i];
-                harmonics.SetHarmonics(in sh);
-                break;
-            }
+                {
+                    var sh = default(SphericalHarmonicsL1<colorHDR>);
+                    for (int i = 0; i < SphericalHarmonicsL1<colorHDR>.Count; i++)
+                        sh[i] = values[i];
+                    harmonics.SetHarmonics(in sh);
+                    break;
+                }
             case 2:
-            {
-                var sh = default(SphericalHarmonicsL2<colorHDR>);
-                for (int i = 0; i < SphericalHarmonicsL2<colorHDR>.Count; i++)
-                    sh[i] = values[i];
-                harmonics.SetHarmonics(in sh);
-                break;
-            }
+                {
+                    var sh = default(SphericalHarmonicsL2<colorHDR>);
+                    for (int i = 0; i < SphericalHarmonicsL2<colorHDR>.Count; i++)
+                        sh[i] = values[i];
+                    harmonics.SetHarmonics(in sh);
+                    break;
+                }
             case 3:
-            {
-                var sh = default(SphericalHarmonicsL3<colorHDR>);
-                for (int i = 0; i < SphericalHarmonicsL3<colorHDR>.Count; i++)
-                    sh[i] = values[i];
-                harmonics.SetHarmonics(in sh);
-                break;
-            }
+                {
+                    var sh = default(SphericalHarmonicsL3<colorHDR>);
+                    for (int i = 0; i < SphericalHarmonicsL3<colorHDR>.Count; i++)
+                        sh[i] = values[i];
+                    harmonics.SetHarmonics(in sh);
+                    break;
+                }
             default:
-            {
-                var sh = default(SphericalHarmonicsL4<colorHDR>);
-                for (int i = 0; i < SphericalHarmonicsL4<colorHDR>.Count; i++)
-                    sh[i] = values[i];
-                harmonics.SetHarmonics(in sh);
-                break;
-            }
+                {
+                    var sh = default(SphericalHarmonicsL4<colorHDR>);
+                    for (int i = 0; i < SphericalHarmonicsL4<colorHDR>.Count; i++)
+                        sh[i] = values[i];
+                    harmonics.SetHarmonics(in sh);
+                    break;
+                }
         }
     }
 

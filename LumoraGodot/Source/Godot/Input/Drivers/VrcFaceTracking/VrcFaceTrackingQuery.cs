@@ -303,7 +303,10 @@ internal sealed class VrcFaceTrackingQuery : IDisposable
 
     private static JsonObject Value(string path, string type, JsonNode? value, int access = 2) => new()
     {
-        ["FULL_PATH"] = path, ["TYPE"] = type, ["ACCESS"] = access, ["VALUE"] = new JsonArray(value),
+        ["FULL_PATH"] = path,
+        ["TYPE"] = type,
+        ["ACCESS"] = access,
+        ["VALUE"] = new JsonArray(value),
     };
 
     private static void AddParameter(JsonObject parameters, string name)

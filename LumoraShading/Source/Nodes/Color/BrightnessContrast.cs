@@ -11,5 +11,5 @@ public sealed class BrightnessContrast : ShaderNode
 {
     [Glsl("vec4(lm_brightness_contrast({color}.rgb, {bright}, {contrast}), {color}.a)", Needs = new[] { "lm_brightness_contrast" })]
     [return: Port("result")]
-    public static color Run([GlslDefault("vec4(1.0)")] [Port("color")] color source, float bright = 0f, float contrast = 0f) => throw GpuOnly;
+    public static color Run([GlslDefault("vec4(1.0)")][Port("color")] color source, float bright = 0f, float contrast = 0f) => throw GpuOnly;
 }
