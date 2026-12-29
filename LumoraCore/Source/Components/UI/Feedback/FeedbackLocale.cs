@@ -24,8 +24,9 @@ public static class FeedbackLocale
     public static readonly LocaleText RowBug = "Feedback.Row.Bug".AsLocale("Something broke or acts wrong. It becomes a public issue on GitHub");
     public static readonly LocaleText RowFeature = "Feedback.Row.Feature".AsLocale("Something you'd like Lumora to do. It becomes a public issue on GitHub");
     public static readonly LocaleText RowProposal = "Feedback.Row.Proposal".AsLocale("An idea or a change to talk through before anyone builds it. Public on GitHub");
-    public static readonly LocaleText RowSecurity = "Feedback.Row.Security".AsLocale("A way in, a cheat or a way to hurt people. Only the admins see it, never public");
+    public static readonly LocaleText RowSecurity = "Feedback.Row.Security".AsLocale("A hole in the game or its servers, not a person to report. Only the admins see it, never public");
 
+    public static readonly LocaleText SecurityFor = "Feedback.Security.For".AsLocale("For holes in the game or its servers: a way into accounts, files or computers, or a bug someone can use to crash other players. To report a person, press Report on them (their profile, the context menu on them or Safety). That goes to the moderators.");
     public static readonly LocaleText SecurityMeta = "Feedback.Security.Meta".AsLocale("Only the Lumora admins see this. It never goes on GitHub.");
     public static LocaleText SignedInAs(string name) => "Feedback.SignedInAs".AsLocale("Signed in as {0}", name);
     public static LocaleText StepOf(int step, int steps) => "Feedback.StepOf".AsLocale("step {0} of {1}", step, steps);
@@ -110,6 +111,8 @@ public static class FeedbackLocale
     public static readonly LocaleText Sanctioned = "Feedback.Sanctioned".AsLocale("Your account can't send this while it's suspended.");
     public static readonly LocaleText Blocked = "Feedback.Blocked".AsLocale("This account can't send feedback any more.");
 
+    public static readonly LocaleText Marked = "Feedback.Need.Marked".AsLocale("Fields marked * need filling in.");
+    public static LocaleText NeedMarked(int count) => "Feedback.Need.Several".AsLocale("{0} fields still need filling in, they're outlined in red.", count);
     public static readonly LocaleText NeedTitle = "Feedback.Need.Title".AsLocale("Give it a title first.");
     public static LocaleText NeedText(string label) => "Feedback.Need.Text".AsLocale("{0} needs filling in.", label);
     public static LocaleText NeedPick(string label) => "Feedback.Need.Pick".AsLocale("Pick at least one for {0}.", label);
@@ -214,6 +217,6 @@ public static class FeedbackLocale
         (FeedbackKinds.Proposal, "additional-context", "Feedback.Template.Proposal.Context.Hint".AsLocale("Links, examples, earlier issues or anything else that helps.")),
         (FeedbackKinds.Security, "problem", "Feedback.Template.Security.Problem.Hint".AsLocale("What did you find?")),
         (FeedbackKinds.Security, "trigger", "Feedback.Template.Security.Trigger.Hint".AsLocale("The steps, as exact as you can.")),
-        (FeedbackKinds.Security, "impact", "Feedback.Template.Security.Impact.Hint".AsLocale("Who could it hurt, and how?")),
+        (FeedbackKinds.Security, "impact", "Feedback.Template.Security.Impact.Hint".AsLocale("What could someone get at or break with it?")),
     };
 }

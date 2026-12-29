@@ -20,6 +20,11 @@ public sealed partial class FeedbackScreen
     private readonly List<(string Field, TextInput Input)> _inputs = new();
     private readonly List<Chip> _chips = new();
     private readonly List<(Func<bool> On, ToggleFace Face)> _ticks = new();
+    // fields a press of Next or Send found empty, "" = the title. outlined red till something goes in them
+    private readonly HashSet<string> _missing = new(StringComparer.Ordinal);
+    // set by a refused Next or Send: the body scrolls so the first marked field shows, when it's out of sight
+    private bool _showMissing;
+    private float? _missingTop, _missingBottom, _scrollTo;
     private Slot? _rows;
     private Text? _progressText;
     private DashScrollbar? _scrollbar;
@@ -47,6 +52,7 @@ public sealed partial class FeedbackScreen
         _chips.Clear();
         _ticks.Clear();
         _rows = null;
+        _missingTop = _missingBottom = null;
         _progressText = null;
         _scrollbar = null;
         _logScrollbar = null;
@@ -74,6 +80,28 @@ public sealed partial class FeedbackScreen
                 break;
         }
         PaintChips();
+        ShowClose();
+        _showMissing = false;
+    }
+
+    // where a marked field sits in the body, the first one counts
+    private void Seen(string id, float top, float bottom)
+    {
+        if (_missingTop == null && _missing.Contains(id))
+        {
+            _missingTop = top;
+            _missingBottom = bottom;
+        }
+    }
+
+    // the log page leaves by Back, the window's close there would bin the whole draft with it -xlinka
+    private void ShowClose()
+    {
+        if (InMenu)
+            return;
+        bool shown = _step != Step.Log;
+        Dashboard.Of(Slot)?.WindowOf(this)?.SetCloseShown(shown);
+        DashWindowPanel.Of(Slot)?.SetCloseShown(shown);
     }
 
     // what the fields hold goes into the draft before the view they live in goes
@@ -177,6 +205,8 @@ public sealed partial class FeedbackScreen
         SettingsUI.SetOffsets(SettingsUI.Rect(_rows), new float2(_left, -tall), new float2(-_left, 0f));
         if (tall <= shown + 0.5f)
             return;
+        if (_showMissing && _missingTop is { } top && _missingBottom > shown)
+            _scrollTo = MathF.Max(0f, top - 4f);
         var scroll = viewport.AttachComponent<ScrollRect>();
         scroll.Content.Target = SettingsUI.Rect(_rows);
         scroll.RowsActOnRelease.Value = true;
@@ -184,9 +214,11 @@ public sealed partial class FeedbackScreen
         _scrollbar.Bind(scroll, SettingsUI.Rect(viewport), SettingsUI.Rect(_rows));
     }
 
-    private float FieldLabel(string label, string? aside)
+    private float FieldLabel(string label, string? aside, bool required = false)
     {
         FilePanelKit.Label(_rows!, "Label", _strong, DashTheme.FontSmall, DashTheme.Text, Pad, _y, Inner, 20f).Content.Value = label;
+        if (required)
+            Star(Pad, label, _y);
         if (!string.IsNullOrEmpty(aside))
         {
             var words = FilePanelKit.Label(_rows!, "Aside", _regular, DashTheme.FontLabel, DashTheme.TextMuted, Pad, _y + 1f, Inner, 20f);
@@ -196,26 +228,43 @@ public sealed partial class FeedbackScreen
         return _y += 22f;
     }
 
-    private TextInput Line(string id, string label, string? aside, string hint, string text, int most, bool readOnly = false, float? width = null)
+    // a field that has to be filled in, the same red its outline turns when it's left empty
+    private void Star(float x, string label, float y)
     {
-        FieldLabel(label, aside);
-        var input = DashTextField.Attach(FilePanelKit.Box(_rows!, "Field " + id, Pad, _y, width ?? Inner, FilePanelKit.FieldHeight), _regular, DashTheme.FontBody, hint, most);
+        float at = x + _fit.MeasureWidth(_strong, label, DashTheme.FontSmall) + 3f;
+        FilePanelKit.Label(_rows!, "Needed", _strong, DashTheme.FontSmall, DashTheme.Negative, at, y, 12f, 20f).Content.Value = "*";
+    }
+
+    private Func<TextInput, color> Rim(string id)
+        => input => _missing.Contains(id) && string.IsNullOrWhiteSpace(input?.Text.Value) ? DashTheme.Negative : DashTheme.Outline;
+
+    private TextInput Line(string id, string label, string? aside, string hint, string text, int most, bool readOnly = false, float? width = null,
+        bool required = false)
+    {
+        float top = _y;
+        FieldLabel(label, aside, required && !readOnly);
+        var input = DashTextField.Attach(FilePanelKit.Box(_rows!, "Field " + id, Pad, _y, width ?? Inner, FilePanelKit.FieldHeight), _regular, DashTheme.FontBody, hint, most,
+            readOnly ? _ => DashTheme.Outline : Rim(id));
         input.Text.Value = text;
         input.ReadOnly.Value = readOnly;
         if (!readOnly)
             _inputs.Add((id, input));
         _y += FilePanelKit.FieldHeight + 12f;
+        Seen(id, top, _y);
         return input;
     }
 
-    private void Area(string id, string label, string? aside, string hint, string text, float height)
+    private void Area(string id, string label, string? aside, string hint, string text, float height, bool required = false)
     {
-        FieldLabel(label, aside);
-        var input = DashTextField.AttachChat(FilePanelKit.Box(_rows!, "Field " + id, Pad, _y, Inner, height), _regular, DashTheme.FontSmall + 1f, hint, FeedbackLimits.FieldMax);
+        float top = _y;
+        FieldLabel(label, aside, required);
+        var input = DashTextField.AttachChat(FilePanelKit.Box(_rows!, "Field " + id, Pad, _y, Inner, height), _regular, DashTheme.FontSmall + 1f, hint, FeedbackLimits.FieldMax,
+            Rim(id));
         input.SubmitOnEnter.Value = false;
         input.Text.Value = text;
         _inputs.Add((id, input));
         _y += height + 12f;
+        Seen(id, top, _y);
     }
 
     private void Note(string text, in color tint, float after = 12f)
@@ -281,8 +330,9 @@ public sealed partial class FeedbackScreen
             chip.Tint.HoverColor.Value = on ? DashTheme.Accent.WithAlpha(0.26f) : DashTheme.SurfaceHover;
             chip.Tint.PushedColor.Value = on ? DashTheme.Accent.WithAlpha(0.34f) : DashTheme.SurfacePressed;
             chip.Tint.Apply(chip.Button);
+            bool missing = !on && _missing.Contains(chip.Field) && _draft.Picks(chip.Field).Count == 0;
             if (chip.Button.Slot.GetComponent<RoundedPanel>() is { } plate)
-                plate.OutlineColor.Value = on ? DashTheme.Accent.WithAlpha(0.7f) : DashTheme.Outline;
+                plate.OutlineColor.Value = on ? DashTheme.Accent.WithAlpha(0.7f) : missing ? DashTheme.Negative.WithAlpha(0.85f) : DashTheme.Outline;
             chip.Words.Color.Value = on ? DashTheme.Text : DashTheme.TextDim;
         }
         foreach (var (on, face) in _ticks)

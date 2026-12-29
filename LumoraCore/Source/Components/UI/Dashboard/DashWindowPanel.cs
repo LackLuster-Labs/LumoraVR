@@ -53,6 +53,7 @@ public sealed class DashWindowPanel : Component
 
     private readonly List<ModeButton> _modes = new();
     private readonly List<Slot> _barButtons = new();
+    private Slot? _close;
     private Grabbable? _grab;
     private PanelSurface? _surface;
     private PanelPlacement? _placement;
@@ -259,7 +260,7 @@ public sealed class DashWindowPanel : Component
             TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 0.5f), new float2(left, 4f), new float2(-8f, 2f), shrinkToFit: true);
         _modeLabel.HitTarget.Value = false;
 
-        AddBarButton(dash, bar, "Close", "close", "Dash.Window.Close".AsLocale("Close").Resolve(),
+        _close = AddBarButton(dash, bar, "Close", "close", "Dash.Window.Close".AsLocale("Close").Resolve(),
             DashTheme.Negative.WithAlpha(0.16f), DashTheme.Negative, Close);
         AddBarButton(dash, bar, "Dock", "workspace", "Dash.Window.Dock".AsLocale("Dock").Resolve(),
             DashTheme.AccentSoft, DashTheme.Accent, DockBack);
@@ -755,6 +756,13 @@ public sealed class DashWindowPanel : Component
             window.Workspace.DockBack(window);
         else
             Retire(animate: false);
+    }
+
+    // same as the window bar, every button keeps its cell so nothing slides under the hand
+    internal void SetCloseShown(bool shown)
+    {
+        if (_close is { IsDestroyed: false } close && close.ActiveSelf.Value != shown)
+            close.ActiveSelf.Value = shown;
     }
 
     public void Close()

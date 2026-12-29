@@ -188,6 +188,13 @@ public sealed partial class FeedbackScreen : DashboardScreen
             _relayout = false;
             Show();
         }
+        // once the rows are laid out at full height, before that the scroll clamps to the top
+        if (_scrollTo is { } down && _rows?.Parent?.GetComponent<ScrollRect>() is { } scroll
+            && _rows.GetComponent<RectTransform>() is { } rows && rows.ArrangedRect.height > down)
+        {
+            _scrollTo = null;
+            scroll.AbsolutePosition = new float2(0f, down);
+        }
     }
 
     // a rect that was never laid out reads 100 by 100. the view is built from scratch, so a window being dragged to a
@@ -421,6 +428,7 @@ public sealed partial class FeedbackScreen : DashboardScreen
         _draft.Kind = kind;
         Prefill();
         _notice = string.Empty;
+        _missing.Clear();
         if (_step == Step.Extras && !HasStepTwo)
             _step = Step.Write;
         Show();
@@ -430,6 +438,7 @@ public sealed partial class FeedbackScreen : DashboardScreen
     {
         Collect();
         _notice = string.Empty;
+        _missing.Clear();
         _step = step;
         Show();
     }
@@ -456,31 +465,40 @@ public sealed partial class FeedbackScreen : DashboardScreen
     {
         _notice = text;
         _noticeTint = tint;
+        _showMissing = _missing.Count > 0;
         Show();
     }
 
     // the draft's own checks, the same the service makes, in words. step one only looks at what step one asks
     private string? Problem(bool writtenOnly)
     {
+        _missing.Clear();
         if (Kind is not { } form)
             return null;
+        string? first = null;
         foreach (var problem in _draft.Check(form))
         {
             var field = problem.FieldId == null ? null : form.Fields.FirstOrDefault(f => f.Id == problem.FieldId);
             if (writtenOnly && field != null && !Written(field))
                 continue;
-            string label = field == null ? FeedbackLocale.TitleLabel.Resolve() : FeedbackLocale.FieldLabel(_draft.Kind, field);
-            bool choice = field?.Type is FeedbackFieldTypes.Dropdown or FeedbackFieldTypes.Checkboxes;
-            return (problem.Kind switch
-            {
-                FeedbackProblemKind.NoTitle => FeedbackLocale.NeedTitle,
-                FeedbackProblemKind.TitleTooLong => FeedbackLocale.TitleTooLong(FeedbackLimits.TitleMax),
-                FeedbackProblemKind.TooLong => FeedbackLocale.TooLong(label, FeedbackLimits.FieldMax),
-                FeedbackProblemKind.NotAnOption => FeedbackLocale.PickAgain(label),
-                _ => choice ? FeedbackLocale.NeedPick(label) : FeedbackLocale.NeedText(label),
-            }).Resolve();
+            _missing.Add(problem.FieldId ?? string.Empty);
+            first ??= Words(problem, field);
         }
-        return null;
+        return _missing.Count > 1 ? FeedbackLocale.NeedMarked(_missing.Count).Resolve() : first;
+    }
+
+    private string Words(FeedbackProblem problem, FeedbackField? field)
+    {
+        string label = field == null ? FeedbackLocale.TitleLabel.Resolve() : FeedbackLocale.FieldLabel(_draft.Kind, field);
+        bool choice = field?.Type is FeedbackFieldTypes.Dropdown or FeedbackFieldTypes.Checkboxes;
+        return (problem.Kind switch
+        {
+            FeedbackProblemKind.NoTitle => FeedbackLocale.NeedTitle,
+            FeedbackProblemKind.TitleTooLong => FeedbackLocale.TitleTooLong(FeedbackLimits.TitleMax),
+            FeedbackProblemKind.TooLong => FeedbackLocale.TooLong(label, FeedbackLimits.FieldMax),
+            FeedbackProblemKind.NotAnOption => FeedbackLocale.PickAgain(label),
+            _ => choice ? FeedbackLocale.NeedPick(label) : FeedbackLocale.NeedText(label),
+        }).Resolve();
     }
 
     // SENDING

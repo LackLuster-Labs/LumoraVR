@@ -643,6 +643,13 @@ public sealed class DashWindow : UIComponent
         }
     }
 
+    // a page with its own way back takes the close off the bar while it shows, nothing moves along the bar
+    internal void SetCloseShown(bool shown)
+    {
+        if (_close?.Button is { IsDestroyed: false } button && button.Slot.ActiveSelf.Value != shown)
+            button.Slot.ActiveSelf.Value = shown;
+    }
+
     internal void SetPopAvailable(bool available)
     {
         if (_pop == null)

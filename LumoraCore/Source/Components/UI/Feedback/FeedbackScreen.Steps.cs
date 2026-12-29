@@ -31,7 +31,10 @@ public sealed partial class FeedbackScreen
         KindHead();
         KindStrip();
         Body(Pad + HeadTall + StripTall);
-        Line(string.Empty, FeedbackLocale.TitleLabel.Resolve(), null, FeedbackLocale.TitleHint(_draft.Kind).Resolve(), _draft.Title, FeedbackLimits.TitleMax);
+        if (IsSecurity)
+            Note(FeedbackLocale.SecurityFor.Resolve(), DashTheme.TextDim);
+        Line(string.Empty, FeedbackLocale.TitleLabel.Resolve(), null, FeedbackLocale.TitleHint(_draft.Kind).Resolve(), _draft.Title, FeedbackLimits.TitleMax,
+            required: true);
         foreach (var field in Kind?.Fields ?? new List<FeedbackField>())
         {
             if (!Written(field))
@@ -45,10 +48,10 @@ public sealed partial class FeedbackScreen
                     Note(Plain(field.Value), DashTheme.TextDim);
                     break;
                 case FeedbackFieldTypes.Input:
-                    Line(field.Id, label, aside, FeedbackLocale.FieldHint(_draft.Kind, field), text, FeedbackLimits.FieldMax);
+                    Line(field.Id, label, aside, FeedbackLocale.FieldHint(_draft.Kind, field), text, FeedbackLimits.FieldMax, required: field.Required);
                     break;
                 default:
-                    Area(field.Id, label, aside, FeedbackLocale.FieldHint(_draft.Kind, field), text, field.Required ? AreaTall : AreaOptionalTall);
+                    Area(field.Id, label, aside, FeedbackLocale.FieldHint(_draft.Kind, field), text, field.Required ? AreaTall : AreaOptionalTall, field.Required);
                     break;
             }
         }
@@ -64,7 +67,7 @@ public sealed partial class FeedbackScreen
                 Foot(FeedbackLocale.SendAdmins, SendPressed, FeedbackLocale.Cancel, CloseWindow, firstLive: !Limited);
             return;
         }
-        Closing(string.Empty, DashTheme.TextDim);
+        Closing(FeedbackLocale.Marked.Resolve(), DashTheme.TextDim);
         EndBody();
         Foot(FeedbackLocale.Next, NextPressed, FeedbackLocale.Cancel, CloseWindow);
     }
@@ -94,8 +97,10 @@ public sealed partial class FeedbackScreen
                 continue;
             }
             string aside = field.Multiple ? FeedbackLocale.PickAny.Resolve() : FeedbackLocale.PickOne.Resolve();
-            FieldLabel(FeedbackLocale.FieldLabel(_draft.Kind, field), aside);
+            float top = _y;
+            FieldLabel(FeedbackLocale.FieldLabel(_draft.Kind, field), aside, field.Required);
             Chips(field, Options(field), Pad, Inner);
+            Seen(field.Id, top, _y);
         }
         _y += 4f;
         Extras();
@@ -146,8 +151,10 @@ public sealed partial class FeedbackScreen
         if (platforms != null)
         {
             _y = top;
-            FilePanelKit.Label(_rows!, "Platforms", _strong, DashTheme.FontSmall, DashTheme.Text, x, _y, Inner - (x - Pad), 20f).Content.Value =
-                FeedbackLocale.FieldLabel(_draft.Kind, platforms);
+            string named = FeedbackLocale.FieldLabel(_draft.Kind, platforms);
+            FilePanelKit.Label(_rows!, "Platforms", _strong, DashTheme.FontSmall, DashTheme.Text, x, _y, Inner - (x - Pad), 20f).Content.Value = named;
+            if (platforms.Required)
+                Star(x, named, _y);
             _y += 22f + 5f;
             Chips(platforms, Options(platforms), x, Inner - (x - Pad));
             _y = MathF.Max(_y - 12f, under - 12f);

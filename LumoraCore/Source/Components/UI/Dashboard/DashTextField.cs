@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core.Assets;
@@ -15,8 +16,12 @@ internal static class DashTextField
 
     public static TextInput AttachChat(Slot slot, IAssetProvider<FontSet>? font, float fontSize, string placeholder,
         int maxLength)
+        => AttachChat(slot, font, fontSize, placeholder, maxLength, _ => DashTheme.Outline);
+
+    public static TextInput AttachChat(Slot slot, IAssetProvider<FontSet>? font, float fontSize, string placeholder,
+        int maxLength, Func<TextInput, color> rim)
     {
-        var input = Attach(slot, font, fontSize, placeholder, maxLength);
+        var input = Attach(slot, font, fontSize, placeholder, maxLength, rim);
         input.Multiline.Value = true;
         input.SubmitOnEnter.Value = true;
         var text = slot.FindChild("Text", recursive: false)!.GetComponent<Helio.UI.Text>()!;
@@ -33,10 +38,16 @@ internal static class DashTextField
     // rim is the outline colour at rest
     public static TextInput Attach(Slot slot, IAssetProvider<FontSet>? font, float fontSize, string placeholder,
         int maxLength, color rim)
+        => Attach(slot, font, fontSize, placeholder, maxLength, _ => rim);
+
+    // a rim asked again on every repaint, so a field marked as missing goes back to plain once something is typed
+    public static TextInput Attach(Slot slot, IAssetProvider<FontSet>? font, float fontSize, string placeholder,
+        int maxLength, Func<TextInput, color> rim)
     {
-        var panel = SettingsUI.Panel(slot, DashTheme.Field, rim, DashTheme.RadiusControl);
+        TextInput input = null!;
+        var panel = SettingsUI.Panel(slot, DashTheme.Field, DashTheme.Outline, DashTheme.RadiusControl);
         slot.AttachComponent<Mask>().ShowShape.Value = true;
-        var input = slot.AttachComponent<TextInput>();
+        input = slot.AttachComponent<TextInput>();
         input.Placeholder.Value = placeholder;
         input.MaxLength.Value = maxLength;
 
@@ -53,7 +64,7 @@ internal static class DashTextField
             if (panel.IsDestroyed || text.IsDestroyed)
                 return;
             bool focused = input.IsFocused;
-            SettingsUI.SetPaint(panel, DashTheme.Field, focused ? DashTheme.Accent : rim);
+            SettingsUI.SetPaint(panel, DashTheme.Field, focused ? DashTheme.Accent : rim(input));
             bool hint = !focused && string.IsNullOrEmpty(input.Text.Value);
             ListingStyle.SetTextColor(text, hint ? DashTheme.TextMuted
                 : input.ReadOnly.Value ? DashTheme.TextDim : DashTheme.Text);
