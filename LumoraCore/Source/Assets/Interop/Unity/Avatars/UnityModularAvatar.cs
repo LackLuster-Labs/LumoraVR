@@ -29,8 +29,10 @@ public static partial class UnityAvatarBuilder
                 return slot;
             var path = reference["referencePath"]?.Text ?? "";
             if (path == UnityModularAvatarPlan.AvatarRoot)
-                return _nodes.ImportRoot ?? _nodes.Top ?? _model;
-            return path.Length > 0 ? _nodes.AtPath(path) : null;
+                return _candidate.WearOn ?? _nodes.ImportRoot ?? _nodes.Top ?? _model;
+            if (path.Length == 0)
+                return null;
+            return _candidate.WearOn is { } wearer ? WearPath(wearer, path) : _nodes.AtPath(path);
         }
 
         private void ModularArrange(UnityBuildTools.Parts tools)
@@ -41,6 +43,8 @@ public static partial class UnityAvatarBuilder
                 {
                     switch (kind)
                     {
+                        // clothing going on someone never takes a part of that avatar away
+                        case UnityBuildTools.Ma.ReplaceObject when _candidate.WearOn != null: Skip("replacements of the avatar's own objects"); break;
                         case UnityBuildTools.Ma.ReplaceObject: Replace(part); break;
                         case UnityBuildTools.Ma.MergeArmature: MergeArmature(part); break;
                         case UnityBuildTools.Ma.BoneProxy: BoneProxy(part); break;
@@ -149,8 +153,10 @@ public static partial class UnityAvatarBuilder
             int bone = d["boneReference"]?.Int(LastHumanBone) ?? LastHumanBone;
             var subPath = d["subPath"]?.Text ?? "";
             Slot? target;
+            var wearer = _candidate.WearOn;
             if (bone == LastHumanBone)
-                target = subPath == "$$AVATAR" ? _nodes.ImportRoot ?? _nodes.Top : subPath.Length > 0 ? _nodes.AtPath(subPath) : null;
+                target = subPath == "$$AVATAR" ? wearer ?? _nodes.ImportRoot ?? _nodes.Top
+                    : subPath.Length == 0 ? null : wearer != null ? WearPath(wearer, subPath) : _nodes.AtPath(subPath);
             else
                 target = HumanBone(bone) is { } at && subPath.Length > 0 ? Descend(at, subPath) : HumanBone(bone);
             if (target == null && d["target"]?.Ref.FileId is long legacy and not 0)

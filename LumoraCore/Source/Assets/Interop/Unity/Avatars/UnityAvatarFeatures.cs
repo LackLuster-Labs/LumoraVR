@@ -150,11 +150,8 @@ public static partial class UnityAvatarBuilder
 
         private AvatarToggle NewToggle(string path, bool on, string group)
         {
-            if (_menu == null)
-            {
-                _menu = _model.AddSlot("Avatar Menu");
-                _menu.AttachComponent<AvatarMenu>();
-            }
+            _menu ??= MenuHome();
+            path = WornPath(path);
             var slot = _menu.AddSlot(string.IsNullOrEmpty(path) ? "Toggle" : path);
             var toggle = slot.AttachComponent<AvatarToggle>();
             toggle.Path.Value = path;

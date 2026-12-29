@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using System.Linq;
 using Lumora.Core;
 using Lumora.Core.Components.UI;
@@ -80,6 +81,7 @@ public class AvatarMenu : ContextMenuOffer
                 plate.OnButton = (_, button, _) => { if (!picked.IsDestroyed) picked.Press(button); };
             target.AddItem(plate);
         }
+        Hues(menu);
 
         page.AddItem(new ContextMenuItem
         {
@@ -91,6 +93,32 @@ public class AvatarMenu : ContextMenuOffer
             SubPage = menu,
             Group = ContextMenuGroup.Self,
         });
+    }
+
+    // a name hashes to a colour and two plates on one page can land on the same. the first keeps it and the later
+    // ones take the next colour nobody on the page has, so a plate that never clashed keeps its own -xlinka
+    private static void Hues(ContextMenuPage page)
+    {
+        var used = new HashSet<int>();
+        var clashed = new List<(ContextMenuItem Item, int Hue)>();
+        foreach (var item in page.Items)
+        {
+            int hue = item.Colour ?? ActionColour.FromName(item.Label.Split(':')[0].Trim());
+            if (used.Add(hue))
+                item.Colour = hue;
+            else
+                clashed.Add((item, hue));
+            if (item.SubPage != null)
+                Hues(item.SubPage);
+        }
+        foreach (var (item, first) in clashed)
+        {
+            int hue = first;
+            for (int step = 0; step < ActionColour.Count && used.Contains(hue); step++)
+                hue = (hue + 1) % ActionColour.Count;
+            used.Add(hue);
+            item.Colour = hue;
+        }
     }
 
     private static void AddSlider(ContextMenuPage menu, AvatarSlider slider)

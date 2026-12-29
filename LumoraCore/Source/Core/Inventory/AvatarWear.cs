@@ -31,7 +31,8 @@ public static class AvatarWear
     }
 
     // Fraction = share downloaded 0 to 1, below 0 = no progress to show
-    public readonly record struct Report(Step Step, LocaleText Words, float Fraction = -1f)
+    // Avatar = the one left standing, for a fetch that only stands it in the world
+    public readonly record struct Report(Step Step, LocaleText Words, float Fraction = -1f, Slot? Avatar = null)
     {
         public bool Ended => Step is Step.Worn or Step.Standing or Step.Refused;
     }
@@ -107,9 +108,12 @@ public static class AvatarWear
 
     // the item of this account the worn avatar came from, null when there is none. Market = a Market-folder copy, never
     // saved over, a save of it goes in beside it as a new item
-    public static (string Id, string Name, InventoryPlace Place, bool Market)? OwnItem(World? world)
+    public static (string Id, string Name, InventoryPlace Place, bool Market)? OwnItem(World? world) => OwnItemOf(WornIn(world));
+
+    // the same for any avatar that came out of the inventory, standing or worn
+    public static (string Id, string Name, InventoryPlace Place, bool Market)? OwnItemOf(Slot? avatar)
     {
-        if (SavedOf(WornIn(world)) is not { Own: true } saved)
+        if (SavedOf(avatar) is not { Own: true } saved)
             return null;
         // the shelf knows when it was renamed or moved since
         if (AvatarShelf.Current.Find(saved.EntryId) is { } now)
@@ -152,8 +156,12 @@ public static class AvatarWear
 
     // ui = the world of the screen asking, every report comes on its update
     // the readout only covers the fetch, once equipped the avatar's own arrival shows
+    // fetched and put down in front of the person instead of worn, the report that ends it carries the avatar
+    public static void Stand(World ui, InventoryEntry entry, Action<Report> tell)
+        => Start(ui, entry, tell, stand: true);
+
     public static void Start(World ui, InventoryEntry entry, Action<Report> tell,
-        Func<InventoryEntry, IProgress<float>?, Task<(string? path, string? problem)>>? fetch = null)
+        Func<InventoryEntry, IProgress<float>?, Task<(string? path, string? problem)>>? fetch = null, bool stand = false)
     {
         var world = Engine.Current?.WorldManager?.FocusedWorld;
         if (world == null)
@@ -166,7 +174,7 @@ public static class AvatarWear
             tell(new Report(Step.Refused, ItemInfoLocale.MatureRefused));
             return;
         }
-        var run = new Run(ui, world, entry, tell);
+        var run = new Run(ui, world, entry, tell) { Stand = stand };
         run.Tell(Step.Fetching, InventoryScreenLocale.Fetching(entry.Name));
         run.Readout = ModelImportIndicator.Show(world, null, SpawnLocale.PuttingOn, entry.Name);
         ModelImportIndicator.Report(new ImportProgress(ImportStage.Fetching, 0.1f), run.Readout);
@@ -182,6 +190,7 @@ public static class AvatarWear
         private int _told = -1;
         public World World;
         public object? Readout;
+        public bool Stand;
 
         public Run(World ui, World world, InventoryEntry entry, Action<Report> tell)
         {
@@ -204,7 +213,7 @@ public static class AvatarWear
 
         public void Tell(Step step, in LocaleText words) => _tell(new Report(step, words));
 
-        public void TellLater(Step step, LocaleText words) => Ui.RunSynchronously(() => _tell(new Report(step, words)));
+        public void TellLater(Step step, LocaleText words, Slot? avatar = null) => Ui.RunSynchronously(() => _tell(new Report(step, words, -1f, avatar)));
 
         // card = a shorter line for the spawn card, empty = the same words
         public void Refuse(in LocaleText why, in LocaleText card = default)
@@ -287,6 +296,11 @@ public static class AvatarWear
                 run.RefuseLater(ItemInfoLocale.MatureRefused);
                 return;
             }
+            if (run.Stand && !spawns)
+            {
+                run.RefuseLater(ImportLocale.NoSpawning);
+                return;
+            }
             // equip isnt spawn, where props are refused the avatar still loads straight onto the user
             var loading = spawns
                 ? Inventory.LoadItemStaged(world, tree, entry.Name, slot => slot.GlobalPosition = InFront(world), loaded =>
@@ -297,6 +311,14 @@ public static class AvatarWear
                         return;
                     }
                     loaded.GlobalPosition = InFront(world);
+                    if (run.Stand)
+                    {
+                        Note(loaded, entry);
+                        InspectorUndo.Record(world, SlotExistenceUndoBatch.Created(world, new[] { loaded }, UndoLocale.SpawnItem));
+                        ModelImportIndicator.Hide(run.Readout, SpawnLocale.Spawned, SpawnLocale.Spawned);
+                        run.TellLater(Step.Standing, SpawnLocale.Spawned, loaded);
+                        return;
+                    }
                     if (Equip(manager, loaded, run))
                         return;
                     InspectorUndo.Record(world, SlotExistenceUndoBatch.Created(world, new[] { loaded }, UndoLocale.SpawnItem));
@@ -383,11 +405,13 @@ public static class AvatarWear
 
     // an avatar that never came out of the inventory goes in the top folder, one of your own is saved over. a Market
     // copy stays as it came, the save goes beside it and the worn avatar follows the new item from then on
-    public static void KeepWorn(World ui, Action<InventoryResult> done)
+    public static void KeepWorn(World ui, Action<InventoryResult> done) => Keep(ui, WornIn(FocusedWorld), done);
+
+    // the same for a standing avatar that came out of the inventory
+    public static void Keep(World ui, Slot? avatar, Action<InventoryResult> done)
     {
-        var world = FocusedWorld;
-        var avatar = WornIn(world);
-        if (world == null || avatar == null)
+        var world = avatar?.World;
+        if (world == null || avatar == null || avatar.IsDestroyed)
         {
             done(InventoryResult.Failure(InventoryScreenLocale.NoAvatar.Resolve()));
             return;
@@ -396,7 +420,7 @@ public static class AvatarWear
         {
             if (avatar.IsDestroyed)
                 return;
-            var own = OwnItem(world);
+            var own = OwnItemOf(avatar);
             string name = own?.Name ?? avatar.Name;
             string folder = own?.Place.FolderId ?? Inventory.Root;
             Task<InventoryResult> saving;

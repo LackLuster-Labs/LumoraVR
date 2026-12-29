@@ -167,12 +167,7 @@ public static partial class UnityAvatarBuilder
 
         private Slot MenuSlot()
         {
-            if (_menu == null)
-            {
-                _menu = _model.AddSlot("Avatar Menu");
-                _menu.AttachComponent<AvatarMenu>();
-            }
-            return _menu;
+            return _menu ??= MenuHome();
         }
 
         // drivers for one switch, on pose values held while on, off pose values that differ from rest held while off

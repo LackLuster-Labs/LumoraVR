@@ -97,6 +97,8 @@ public static class UnityPackageImporter
     {
         var result = new UnityImportResult();
         var archive = report.Archive;
+        // clothing going on an avatar is no avatar and no prop: no grab handle or colliders of its own, it becomes part of that avatar
+        bool wear = !asAvatar && candidate.WearOn != null;
         if (!candidate.IsPrepared)
             await Task.Run(() => candidate.Prepare(archive)).ConfigureAwait(false);
         result.Notes.AddRange(candidate.Notes);
@@ -192,9 +194,9 @@ public static class UnityPackageImporter
             // imports are grabbable whole, so something with no collider gets one to grab by. avatars keep the ones
             // they came with
             // scenery that should stay put comes in as a world
-            Grabbable = true,
-            GenerateColliders = !asAvatar,
-            ImportAnimations = !asAvatar,
+            Grabbable = !wear,
+            GenerateColliders = !asAvatar && !wear,
+            ImportAnimations = !asAvatar && !wear,
             ImportBones = true,
             Rescale = false,
             // size as shown in the project, the files unit when "Convert Units" was on, times the models scale factor
@@ -223,7 +225,7 @@ public static class UnityPackageImporter
         {
             var handler = ImportHandlers.Model;
             if (candidate.OwnObjects)
-                await OnWorld(target.World, () => result.Root = OwnRoot(candidate, target)).ConfigureAwait(false);
+                await OnWorld(target.World, () => result.Root = OwnRoot(candidate, target, grabbable: !wear)).ConfigureAwait(false);
             else if (handler != null)
                 await handler.ImportAsync(target, model.File, new ModelImportRequest { Settings = settings }).ConfigureAwait(false);
             else
@@ -282,12 +284,15 @@ public static class UnityPackageImporter
     }
 
     // no model file makes the root, so this is the slot everything hangs from, grabbable whole like any import
-    private static Slot OwnRoot(UnityImportCandidate candidate, Slot target)
+    private static Slot OwnRoot(UnityImportCandidate candidate, Slot target, bool grabbable)
     {
-        var grab = target.GetComponent<Grabbable>() ?? target.AttachComponent<Grabbable>();
-        grab.Scalable.Value = true;
-        if (target.GetComponent<ObjectRoot>() == null)
-            target.AttachComponent<ObjectRoot>();
+        if (grabbable)
+        {
+            var grab = target.GetComponent<Grabbable>() ?? target.AttachComponent<Grabbable>();
+            grab.Scalable.Value = true;
+            if (target.GetComponent<ObjectRoot>() == null)
+                target.AttachComponent<ObjectRoot>();
+        }
         return target.AddSlot(string.IsNullOrEmpty(candidate.Name) ? "Object" : candidate.Name);
     }
 
@@ -361,11 +366,16 @@ public static class UnityPackageImporter
             result.AddedMeshes = UnityAddedMeshes.Build(candidate, assembly, addedMeshes, guid => matcher.Material(root, guid), skeleton,
                 candidate.OwnObjects ? result : null, candidate.OwnObjects && !asAvatar);
             UnityAvatarBuilder.Complete(assembly);
-            UnityAvatarBuilder.Apply(candidate, root, nodeRoot, meta, result, asAvatar,
-                guid => matcher.Material(root, guid), vrc, clipFor, localDB, animatorUri, assembly);
             var scale = candidate.RootScale;
             var size = new float3(MathF.Abs(scale.x), MathF.Abs(scale.y), MathF.Abs(scale.z));
-            if (size.x > 1e-4f && size.y > 1e-4f && size.z > 1e-4f && float3.Distance(size, float3.One) > 1e-4f)
+            bool scaled = size.x > 1e-4f && size.y > 1e-4f && size.z > 1e-4f && float3.Distance(size, float3.One) > 1e-4f;
+            // clothing links onto the avatar during the build, so it has to be at its own size by then
+            bool wear = !asAvatar && candidate.WearOn != null;
+            if (scaled && wear)
+                root.LocalScale.Value *= size;
+            UnityAvatarBuilder.Apply(candidate, root, nodeRoot, meta, result, asAvatar,
+                guid => matcher.Material(root, guid), vrc, clipFor, localDB, animatorUri, assembly);
+            if (scaled && !wear)
                 root.LocalScale.Value *= size;
             weights = UnityAvatarBuilder.ShapeWeights(assembly);
             weights.AddRange(UnityAddedMeshes.ShapeWeights(candidate, assembly));

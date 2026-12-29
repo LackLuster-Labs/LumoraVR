@@ -45,7 +45,8 @@ public static partial class UnityAvatarBuilder
         }
 
         // humanoid bone by the package's bone number
-        private Slot? HumanBone(int index) => _meta?.HumanBone(index) is { } name ? _nodes.ByName(name) : null;
+        private Slot? HumanBone(int index) => _candidate.WearOn is { } wearer ? WearHuman(wearer, index)
+            : _meta?.HumanBone(index) is { } name ? _nodes.ByName(name) : null;
 
         // constraint retarget, the constraint on this object holds the avatars own bone instead
         private Slot? RetargetBone(UnityNodeRef node)

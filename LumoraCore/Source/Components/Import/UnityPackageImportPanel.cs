@@ -18,7 +18,7 @@ using Lumora.Core.Templates;
 namespace Lumora.Core.Components.Import;
 
 [ComponentCategory("Assets/Import")]
-public sealed class UnityPackageImportPanel : ImportPanel
+public sealed partial class UnityPackageImportPanel : ImportPanel
 {
     public readonly Sync<int> MaxTextureSize = new(-1);
     private UnityPackageReport? _report;
@@ -58,7 +58,12 @@ public sealed class UnityPackageImportPanel : ImportPanel
         }
         if (_result != null)
         {
-            BuildOutcome(ui);
+            if (_outfit is { Set.Length: > 0 })
+                BuildWorn(ui);
+            else if (_outfit != null)
+                BuildClothing(ui);
+            else
+                BuildOutcome(ui);
             return;
         }
         BuildContents(ui);
@@ -240,6 +245,11 @@ public sealed class UnityPackageImportPanel : ImportPanel
         if (c.IsWorld)
         {
             BuildWorldCandidate(ui, c);
+            return;
+        }
+        if (!c.IsAvatar && UnityClothing.Read(c) is { } clothing)
+        {
+            BuildClothingCandidate(ui, c, clothing);
             return;
         }
         var section = SetupSection(ui, c.IsAvatar ? UnityImportLocale.Avatar : UnityImportLocale.Model);
@@ -439,6 +449,8 @@ public sealed class UnityPackageImportPanel : ImportPanel
             if (IsDestroyed)
                 return;
             _result = result;
+            _outfit = result.Succeeded && asAvatar && UnityOutfit.Of(result) is { IsEmpty: false } outfit ? outfit : null;
+            _built = result.Succeeded && asAvatar && !target.IsDestroyed ? OwnParts.Component<Avatar.AvatarForm>(target)?.Slot ?? result.Root : null;
             _importing = false;
             OpenPage(OpenRoot);
         });
@@ -505,6 +517,8 @@ public sealed class UnityPackageImportPanel : ImportPanel
         {
             _result = null;
             _failure = null;
+            _outfit = null;
+            _wearStatus = default;
             ClaimCanvas(Panel?.ContentSlot, ImportingUser);
             OpenPage(OpenRoot);
         }, icon: "back");

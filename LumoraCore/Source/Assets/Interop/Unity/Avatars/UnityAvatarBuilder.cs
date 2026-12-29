@@ -28,11 +28,13 @@ public static partial class UnityAvatarBuilder
         MoveRehungNodes(candidate, nodes);
         if (assembly == null)
             ApplyPoseOverrides(candidate, nodes, unit);
-        if (asAvatar)
+        // clothing for an avatar brings its chains, links and switches like an avatar does, onto the one it goes on
+        bool wear = !asAvatar && candidate.WearOn != null;
+        if (asAvatar || wear)
             ApplyAvatar(candidate, model, nodes, meta, result, unit);
         if (asAvatar) ApplyFace(candidate, model, nodes, assembly, result, vrc);
         var features = new FeatureBuilder(candidate, model, nodes, unit, result, materialFor, clipFor, localDB);
-        features.Arrange(meta, asAvatar, vrc);
+        features.Arrange(meta, asAvatar || wear, vrc);
         features.Constraints();
         features.RigSolvers();
         features.Audio();
@@ -56,6 +58,12 @@ public static partial class UnityAvatarBuilder
             features.Sockets();
             features.ContactInputs();
         }
+        else if (wear)
+        {
+            features.Toggles();
+            features.BuildTools(null);
+            WearByNames(candidate, model, nodes, result);
+        }
         features.DropIdleConstraints();
         features.Finish();
         // last, once nothing else hangs off a copy bone or looks one up
@@ -66,7 +74,10 @@ public static partial class UnityAvatarBuilder
         {
             DropEmptyAdded(model, nodes);
             AvatarCalibration.ListHeadMeshes(model);
+            NoteOutfit(candidate, model, nodes, vrc, assembly, result);
         }
+        else if (wear)
+            Worn(candidate, model, assembly, result);
     }
 
     // partial rotation placement, file and our quaternion can differ by sign so apply to the sign nearest current
@@ -282,7 +293,8 @@ public static partial class UnityAvatarBuilder
         {
             try
             {
-                if (ApplyLink(candidate, link, nodes, meta, model, result) is not { } problem)
+                var problem = candidate.WearOn != null ? WearLink(candidate, link, nodes, meta, result) : ApplyLink(candidate, link, nodes, meta, model, result);
+                if (problem == null)
                     result.Links++;
                 else
                 {

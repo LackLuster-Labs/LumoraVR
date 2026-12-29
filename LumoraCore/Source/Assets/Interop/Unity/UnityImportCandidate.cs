@@ -76,6 +76,8 @@ public sealed class UnityImportCandidate
     public Listing Section;
     public UnityPackageAsset Model = null!;
     public bool IsAvatar;
+    // clothing going on this avatar, its links and switches land on that avatar instead of staying in the package
+    public Slot? WearOn;
     // active in the scene, the one the project shows, so it sorts first
     public bool StartsOn = true;
     // whole scene, imported by the world importer, not as one model
