@@ -35,6 +35,12 @@ public sealed partial class PeopleScreen
     private ScrollFollow? _chatFollow;
     private Slot? _compose;
     private TextInput? _composeInput;
+    // A reply goes out as one quote line over the text, no service field, so any client reads it - vix
+    private const string ReplyMark = "| ";
+    private Slot? _replyBar;
+    private Text? _replyLabel;
+    private string _replyId = string.Empty;
+    private string _replyQuote = string.Empty;
 
     // OURS ON THE WAY -xlinka
     private const string LocalPrefix = "local-";
@@ -96,6 +102,38 @@ public sealed partial class PeopleScreen
         LocaleTextRegistry.Bind(send.Text, PeopleLocale.Send);
         send.Button.Clicked += (_, _) => SendTyped(_composeInput?.Text.Value ?? string.Empty);
         _compose.ActiveSelf.Value = false;
+        BuildReplyBar(pane);
+    }
+
+    private void BuildReplyBar(Slot pane)
+    {
+        _replyBar = SettingsUI.Child(pane, "Replying", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, PeopleMetrics.ReplyBarHeight));
+        _replyBar.AttachComponent<DrawBatchRoot>();
+        SettingsUI.Panel(_replyBar, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
+        _replyLabel = SettingsUI.Label(_replyBar, "Text", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            float2.Zero, float2.One, new float2(12f, 0f), new float2(-36f, 0f));
+        _replyLabel.WordWrap.Value = false;
+        _replyLabel.Ellipsis.Value = true;
+        var cancel = SettingsUI.Child(_replyBar, "Cancel", new float2(1f, 0.5f), new float2(1f, 0.5f), new float2(-31f, -13f), new float2(-5f, 13f));
+        IconButton(cancel, "close", color.Transparent, () => SetReply(null), DashTheme.TextDim);
+        LocaleTextRegistry.Bind(cancel.GetComponent<Button>()!.Tip, PeopleLocale.ChatReplyCancel);
+        _replyBar.ActiveSelf.Value = false;
+    }
+
+    private void ToggleReply(ChatMessageInfo message)
+    {
+        SetReply(_replyId == message.Id ? null : message);
+        _composeInput?.Focus();
+    }
+
+    // null drops it
+    private void SetReply(ChatMessageInfo? message)
+    {
+        _replyId = message?.Id ?? string.Empty;
+        _replyQuote = message != null ? Quote(message) : string.Empty;
+        if (_replyLabel != null && message != null)
+            ListingStyle.SetText(_replyLabel, PeopleLocale.ChatReplyingTo(_replyQuote).Resolve());
+        _headerDirty = true;
     }
 
     private bool ComposeShown()
@@ -115,6 +153,8 @@ public sealed partial class PeopleScreen
     {
         _chatVisible = false;
         DropVoice();
+        if (_replyId.Length > 0)
+            SetReply(null);
         if (_composeInput != null && _composeInput.IsFocused)
             _composeInput.Unfocus();
     }
@@ -298,8 +338,17 @@ public sealed partial class PeopleScreen
         string body = (text ?? string.Empty).Trim();
         if (body.Length == 0 || person.Length == 0 || RelationOf(person) != SocialRelations.Friend)
             return;
-        if (body.Length > SocialLimits.MessageMax)
-            body = body.Substring(0, SocialLimits.MessageMax);
+        string head = _replyId.Length > 0 ? ReplyMark + _replyQuote + "\n" : string.Empty;
+        SetReply(null);
+        // the quote counts toward the limit, the cut comes off the end of the text and never splits a pair
+        int room = SocialLimits.MessageMax - head.Length;
+        if (body.Length > room)
+        {
+            body = body.Substring(0, char.IsHighSurrogate(body[room - 1]) ? room - 1 : room).TrimEnd();
+            if (body.Length == 0)
+                return;
+        }
+        body = head + body;
         if (_composeInput != null)
         {
             _composeInput.Text.Value = string.Empty;
@@ -472,6 +521,7 @@ public sealed partial class PeopleScreen
     private void ClearedChat(string person)
     {
         _messages.Clear();
+        SetReply(null);
         _outbox.RemoveAll(o => o.State == SendState.Failed && string.Equals(o.Person, person, StringComparison.Ordinal));
     }
 
@@ -632,12 +682,24 @@ public sealed partial class PeopleScreen
         host.Open(request);
     }
 
+    // A message starting with | is a quote, of a message replied to or a part quoted manually.
+    // It needs text under it, a lone "|..." line stays a plain message. - vix
+    private static (string Quote, string Text) SplitReply(string body)
+    {
+        int end = body.IndexOf('\n');
+        if (end < 1 || body[0] != '|')
+            return (string.Empty, body);
+        string quote = body.Substring(1, end - 1).Trim();
+        string text = body.Substring(end + 1);
+        return quote.Length == 0 || text.Trim().Length == 0 ? (string.Empty, body) : (quote, text);
+    }
+
     // one line, cut past QuoteMax at a nearby word boundary. items quote their name
     private static string Quote(ChatMessageInfo message)
     {
         if (VoiceMessages.Is(message))
             return "“" + VoiceQuote(message) + "”";
-        string text = message.Item is { } item ? item.Name : message.Invite is { } invite ? invite.WorldName : message.Body;
+        string text = message.Item is { } item ? item.Name : message.Invite is { } invite ? invite.WorldName : SplitReply(message.Body).Text;
         string flat = string.Join(" ", (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (flat.Length > QuoteMax)
         {
@@ -721,6 +783,8 @@ public sealed partial class PeopleScreen
     {
         if (_deleting.TryGetValue(deleted.MessageId, out var pending))
             pending.Gone = true;
+        if (string.Equals(deleted.MessageId, _replyId, StringComparison.Ordinal))
+            SetReply(null);
         if (!string.Equals(deleted.WithUserId, _chatFor, StringComparison.Ordinal))
             return;
         int at = IndexOfMessage(deleted.MessageId);
@@ -734,6 +798,8 @@ public sealed partial class PeopleScreen
 
     private void Unshow(string person, string id)
     {
+        if (string.Equals(id, _replyId, StringComparison.Ordinal))
+            SetReply(null);
         if (!string.Equals(person, _chatFor, StringComparison.Ordinal))
             return;
         int at = IndexOfMessage(id);
@@ -930,15 +996,23 @@ public sealed partial class PeopleScreen
                 });
                 continue;
             }
-            var (height, bubble) = BubbleSize(message.Body, bubbleMax);
+            var (quote, text) = SplitReply(message.Body);
+            var (height, bubble) = BubbleSize(text, bubbleMax);
             // a short line still leaves room for its time and status under it
             if (status != null)
                 bubble = MathF.Min(bubbleMax, MathF.Max(bubble, MetaWidth(meta)));
+            // quote box goes on top, so make room for it. I borrowed 0.47 since that's BubbleSize's width guess. - vix
+            if (quote.Length > 0)
+            {
+                height += PeopleMetrics.ReplyQuoteHeight + PeopleMetrics.ReplyQuoteGap;
+                bubble = MathF.Min(bubbleMax, MathF.Max(bubble, quote.Length * DashTheme.FontSmall * 0.47f + PeopleMetrics.BubblePadX * 2f + 16f));
+            }
             _bodyItems.AddRoot(new PeopleMessageItem("msg." + message.Id)
             {
                 Message = message,
                 Mine = mine,
-                Text = message.Body,
+                Text = text,
+                Quote = quote,
                 Meta = meta,
                 Height = height,
                 BubbleWidth = bubble,

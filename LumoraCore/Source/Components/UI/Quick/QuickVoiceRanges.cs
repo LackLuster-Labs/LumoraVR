@@ -18,10 +18,10 @@ internal sealed class QuickVoiceRanges
 
     private static readonly (VoiceMode Mode, string Icon, color Hue, LocaleText Word)[] Ranges =
     {
-        (VoiceMode.Whisper, "whisper", DashTheme.IconBlue, "Dash.Voice.Whisper".AsLocale("Whisper")),
-        (VoiceMode.Normal, "mic", DashTheme.Positive, "Dash.Voice.Normal".AsLocale("Normal")),
-        (VoiceMode.Shout, "shout", DashTheme.Warning, "Dash.Voice.Shout".AsLocale("Shout")),
-        (VoiceMode.Broadcast, "broadcast", DashTheme.IconPink, "Dash.Voice.Broadcast".AsLocale("Broadcast")),
+        (VoiceMode.Whisper, DashTheme.VoiceWhisperIcon, DashTheme.VoiceWhisper, "Dash.Voice.Whisper".AsLocale("Whisper")),
+        (VoiceMode.Normal, DashTheme.VoiceNormalIcon, DashTheme.VoiceNormal, "Dash.Voice.Normal".AsLocale("Normal")),
+        (VoiceMode.Shout, DashTheme.VoiceShoutIcon, DashTheme.VoiceShout, "Dash.Voice.Shout".AsLocale("Shout")),
+        (VoiceMode.Broadcast, DashTheme.VoiceBroadcastIcon, DashTheme.VoiceBroadcast, "Dash.Voice.Broadcast".AsLocale("Broadcast")),
     };
 
     private sealed class Cell

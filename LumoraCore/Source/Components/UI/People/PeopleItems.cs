@@ -50,6 +50,10 @@ internal static class PeopleMetrics
     public const float BubblePadX = 12f;
     public const float BubblePadY = 8f;
     public const float BubbleMetaHeight = 14f;
+    public const float ReplyBarHeight = 30f;
+    // the quote box at the top of a reply's bubble, with the gap under it
+    public const float ReplyQuoteHeight = 22f;
+    public const float ReplyQuoteGap = 4f;
     public const float BubbleShare = 0.74f;
     public const float GlyphWidth = 0.46f;
     public const float LineHeight = 1.2f;
@@ -127,6 +131,8 @@ internal sealed class PeopleMessageItem : ListingItem
     public ChatMessageInfo Message = new();
     public bool Mine;
     public string Text = string.Empty;
+    // the first line's quote, of a message replied to or quoted by hand. empty when there is none
+    public string Quote = string.Empty;
     public string Meta = string.Empty;
     public float Height = 40f;
     public float BubbleWidth = 120f;

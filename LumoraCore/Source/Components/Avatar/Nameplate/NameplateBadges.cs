@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Lumora.Core.Audio; // Needed for VoiceMode
 using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 
@@ -194,11 +195,6 @@ public static class NameplateBadgeColors
     public static readonly color Member = DashTheme.TextDim;
     public static readonly color Viewer = DashTheme.TextMuted;
 
-    public static readonly color Muted = DashTheme.Negative;
-    public static readonly color Whisper = DashTheme.TextDim;
-    public static readonly color Shout = DashTheme.Warning;
-    public static readonly color Broadcast = DashTheme.ModeEvent;
-
     public static readonly color Live = new color(1f, 0.08f, 0.06f, 1f).ToLinear();
 
     public static readonly color Bot = new color(0.30f, 0.80f, 0.86f, 1f).ToLinear();
@@ -288,25 +284,17 @@ internal sealed class VoiceBadgeSource : INameplateBadgeSource
         if (user == null || user.IsDestroyed)
             return;
 
-        if (user.ActiveVoiceMode == Lumora.Core.Audio.VoiceMode.Mute
-            || user.IsMuted.Value || user.IsSilenced.Value)
+        var mode = user.ActiveVoiceMode;
+
+        // Behavior inherited from previous implementation
+        if (user.IsMuted.Value || user.IsSilenced.Value)
         {
-            output.Add(NameplateBadge.Icon("voice", "mute", NameplateBadgeColors.Muted, 2));
-            return;
+            mode = VoiceMode.Mute;
         }
 
-        switch (user.ActiveVoiceMode)
-        {
-            case Lumora.Core.Audio.VoiceMode.Whisper:
-                output.Add(NameplateBadge.Icon("voice", "whisper", NameplateBadgeColors.Whisper, 2));
-                break;
-            case Lumora.Core.Audio.VoiceMode.Shout:
-                output.Add(NameplateBadge.Icon("voice", "shout", NameplateBadgeColors.Shout, 2));
-                break;
-            case Lumora.Core.Audio.VoiceMode.Broadcast:
-                output.Add(NameplateBadge.Icon("voice", "broadcast", NameplateBadgeColors.Broadcast, 2));
-                break;
-        }
+        var color = DashTheme.GetVoiceModeColor(mode);
+        var icon = DashTheme.GetVoiceModeIcon(mode);
+        output.Add(NameplateBadge.Icon("voice", icon, color, 2));
     }
 }
 

@@ -16,11 +16,9 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
     private const float Inset = 4f;
     private const float Gap = 4f;
 
-    private static readonly VoiceMode[] Modes = { VoiceMode.Whisper, VoiceMode.Normal, VoiceMode.Shout, VoiceMode.Broadcast };
-
-    private static readonly string[] ModeIcons = { "whisper", "mic", "shout", "broadcast" };
-
-    private static readonly color[] ModeLit = { DashTheme.IconBlue, DashTheme.Positive, DashTheme.Warning, DashTheme.IconPink };
+    private static readonly VoiceMode[] Modes = [
+        VoiceMode.Whisper, VoiceMode.Normal, VoiceMode.Shout, VoiceMode.Broadcast
+    ];
 
     // fixed cell per switch, everything left over goes to the meter so it's the widest thing on the strip
     private const float ButtonWidth = 44f;
@@ -99,11 +97,13 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         float glyph = Compact ? CompactGlyph : 22f;
         float meterWidth = Compact ? CompactMeterWidth : MeterMinWidth;
         ui.PushStyle().MinWidth(buttonWidth).PreferredWidth(buttonWidth).FlexibleWidth(0f);
-        _muteButton = IconButton(ui, "mute", glyph, ToggleMute);
+        _muteButton = IconButton(ui, DashTheme.VoiceMuteIcon, glyph, ToggleMute);
         for (int i = 0; i < Modes.Length; i++)
         {
             var mode = Modes[i];
-            _modeButtons[i] = IconButton(ui, ModeIcons[i], glyph, () => SetMode(mode));
+            var icon = DashTheme.GetVoiceModeIcon(mode);
+
+            _modeButtons[i] = IconButton(ui, icon, glyph, () => SetMode(mode));
         }
         ui.PopStyle();
 
@@ -187,15 +187,18 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             var button = _modeButtons[i];
             if (button == null || button.IsDestroyed)
                 continue;
+
             bool allowed = Modes[i] <= max;
             bool picked = !muted && active == Modes[i];
-            Paint(button, picked && !waiting, allowed, Quiet ? DashTheme.Accent : ModeLit[i], standby: picked && waiting);
+            var color = DashTheme.GetVoiceModeColor(Modes[i]);
+
+            Paint(button, picked && !waiting, allowed, Quiet ? DashTheme.Accent : color, standby: picked && waiting);
             ListingStyle.SetInteractable(button, allowed && !WidgetPanel.EditMode);
         }
 
         // mute is the capture switch, not a range. the picked range stays, so unmuting goes back to it
         if (_muteButton != null && !_muteButton.IsDestroyed)
-            Paint(_muteButton, muted || active == VoiceMode.Mute, true, Quiet ? DashTheme.Accent : DashTheme.Negative);
+            Paint(_muteButton, muted || active == VoiceMode.Mute, true, Quiet ? DashTheme.Accent : DashTheme.VoiceMute);
     }
 
     private static Button IconButton(UIBuilder ui, string icon, float size, Action onClick)
@@ -314,13 +317,16 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
 
     private static void Paint(Button button, bool on, bool allowed, in color lit, bool standby = false)
     {
-        color normal = !allowed ? DashTheme.Field : on ? lit : DashTheme.GlassCard;
-        color hover = !allowed ? DashTheme.Field : on ? Shade(lit, 0.08f) : DashTheme.GlassCardHover;
-        color pressed = !allowed ? DashTheme.Field : on ? Shade(lit, -0.07f) : DashTheme.GlassCardPressed;
+        // Low transparency looks better than simply making it darker, since it mixes with the background
+        color normal = !allowed ? DashTheme.Field : on ? lit : lit.WithAlpha(0.1f).WithValue(0.5f);
+        color hover = !allowed ? DashTheme.Field : normal.WithValue(1.2f);
+        color pressed = !allowed ? DashTheme.Field : normal.WithValue(0.80f);
+
         foreach (var driver in button.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
+
             driver.RestColor.SetValueSilently(normal);
             driver.HoverColor.SetValueSilently(hover);
             driver.PushedColor.SetValueSilently(pressed);
@@ -328,14 +334,12 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             driver.Apply();
         }
         var glyph = button.Slot?.FindChild("Icon", recursive: false)?.GetComponent<Image>();
-        if (glyph != null && !glyph.IsDestroyed)
-            glyph.Tint.Value = !allowed ? DashTheme.TextMuted : on ? WidgetScreen.OnFill(normal) : standby ? lit : color.White;
-    }
 
-    // same step as the accent ramp on whatever hue the button is lit with, so every range reacts to hover the same
-    // linear values, the ramp was measured there
-    private static color Shade(in color value, float amount)
-        => new color(Clamp01(value.r + amount), Clamp01(value.g + amount), Clamp01(value.b + amount), value.a);
+        if (glyph != null && !glyph.IsDestroyed)
+        {
+            glyph.Tint.Value = !allowed ? DashTheme.TextMuted : (on ? color.Black : lit);
+        }
+    }
 
     private static float Clamp01(float value) => value < 0f ? 0f : (value > 1f ? 1f : value);
 }
