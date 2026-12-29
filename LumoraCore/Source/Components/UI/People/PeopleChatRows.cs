@@ -195,7 +195,7 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
     {
         var bubble = SettingsUI.Child(row, "Bubble", float2.Zero, new float2(0f, 1f), new float2(Inset, 0f), new float2(Inset + 100f, 0f));
         var panel = SettingsUI.Panel(bubble, PeopleChatPaint.Theirs, DashTheme.Outline, DashTheme.RadiusCard);
-        var text = SettingsUI.Label(bubble, "Text", _fonts.Body, PeopleMetrics.BubbleFont, DashTheme.Text,
+        var text = SettingsUI.Label(bubble, "Text", _fonts.Body, DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Left, float2.Zero, float2.One,
             new float2(PeopleMetrics.BubblePadX, PeopleMetrics.BubblePadY + PeopleMetrics.BubbleMetaHeight),
             new float2(-PeopleMetrics.BubblePadX, -PeopleMetrics.BubblePadY));

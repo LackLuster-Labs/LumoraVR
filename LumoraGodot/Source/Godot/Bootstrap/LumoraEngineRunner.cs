@@ -56,6 +56,7 @@ public partial class LumoraEngineRunner : Node
 
 	// CORE SYSTEMS
 	private Lumora.Core.Engine _engine = null!;
+	private readonly Lumora.Source.Godot.UI.SoundArrows _soundArrows = new();
 	private HeadOutput _headOutput = null!;
 	private Lumora.Source.Godot.UI.DashScreenOverlay _dashOverlay = null!;
 	private Lumora.Source.Godot.UI.ChatBoxOverlay _chatOverlay = null!;
@@ -2197,6 +2198,7 @@ public partial class LumoraEngineRunner : Node
 			SendDebugNetwork(delta);
 		}
 
+		Lumora.Godot.Hooks.LightHook.AdvanceLightFades(delta);
 		_headOutput?.UpdatePositioning(_engine);
 		// your tracked parts as this frame left them, the latch moves them on from here every view frame
 		// the origin, what rides with you and the latch bases all go over to this frame here in one step, nothing
@@ -2207,6 +2209,8 @@ public partial class LumoraEngineRunner : Node
 		_chatOverlay?.Tick(_engine);
 		_loadingOverlay?.Tick(_engine);
 		_noticeOverlay?.Tick(_engine);
+		ViewportReadings.FollowCamera(_headOutput?.ActiveCamera, telemetry, Lumora.Core.EngineSettings.ReduceFlashing);
+		_soundArrows.Tick(_headOutput?.ActiveCamera, _engine?.WorldManager?.FocusedWorld?.Audio);
 #if GODOT_PC
 		if (ShouldUseSteam())
 			SteamDeckBridge.Tick(_inputInterface, GetViewport());
@@ -2790,7 +2794,6 @@ public partial class LumoraEngineRunner : Node
 		{
 			var main = Readings(viewport);
 			main.Passes = true;
-			ViewportReadings.FollowCamera(GetViewport()?.GetCamera3D());
 			for (int pass = 0; pass < ViewportReadings.PassCount; pass++)
 				_gpuPassBuffer[pass] = main.PassMs(pass);
 			renderCpuMs = main.CpuMs;
@@ -3286,6 +3289,7 @@ public partial class LumoraEngineRunner : Node
 
 	public override void _ExitTree()
 	{
+		ViewportReadings.ReleaseCamera();
 		_mainThreadStages?.Dispose();
 		_mainThreadStages = null;
 		if (DiscordManager.ExitAfterHandoff)

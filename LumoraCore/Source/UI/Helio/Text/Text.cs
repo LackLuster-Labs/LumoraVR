@@ -288,6 +288,7 @@ public class Text : Graphic, ILayoutElement
     private sealed class FontWatch
     {
         public ulong Frame = ulong.MaxValue;
+        public float TextScale = 1f;
         public readonly Dictionary<FontSet, FontGroup> Groups = new();
         public readonly HashSet<Text> Armed = new();
         public readonly List<Text> Due = new();
@@ -308,11 +309,14 @@ public class Text : Graphic, ILayoutElement
         if (watch.Frame == frame)
             return;
         watch.Frame = frame;
+        float scale = EngineSettings.TextScale;
+        bool scaleChanged = watch.TextScale != scale;
+        watch.TextScale = scale;
         watch.Due.Clear();
         foreach (var (font, group) in watch.Groups)
         {
             int generation = font.CacheGeneration;
-            if (generation == group.Generation)
+            if (!scaleChanged && generation == group.Generation)
                 continue;
             group.Generation = generation;
             watch.Due.AddRange(group.Texts);
@@ -323,7 +327,14 @@ public class Text : Graphic, ILayoutElement
             if (text.IsDestroyed)
                 text.Unwatch();
             else
+            {
                 text.PollFont();
+                if (scaleChanged && text.FollowsTextScale)
+                {
+                    text.SizeChanges = SizeMetric.MinWidth | SizeMetric.PreferredWidth | SizeMetric.MinHeight | SizeMetric.PreferredHeight;
+                    text.RectTransform?.MarkChangeDirty();
+                }
+            }
         }
         watch.Due.Clear();
         if (watch.Carets.Count == 0)
@@ -521,6 +532,10 @@ public class Text : Graphic, ILayoutElement
         Lumora.Core.Logging.Logger.Error($"Text on '{Slot?.Name?.Value}' could not shape what it shows and draws nothing: {ex.Message}");
     }
 
+    // Apply the viewer preference to layout and glyphs, never to the authored Sync field.
+    private bool FollowsTextScale => RectTransform?.Canvas?.FollowTextScale
+        ?? (World?.IsUserspace == true || IsLocalElement);
+
     private void Snapshot()
     {
         _content = Content.Value ?? (CaretPosition.Value < 0 ? NullFallback.Value : null) ?? string.Empty;
@@ -528,7 +543,7 @@ public class Text : Graphic, ILayoutElement
         _spriteSet = Sprites.Target; // snapshot on main, EmitGeometry runs on the worker
         _fontGroup = Fonts.Target;
         _material = Material.Target;
-        _size = Size.Value;
+        _size = Size.Value * (FollowsTextScale ? EngineSettings.TextScale : 1f);
         _color = Color.Value;
         _hAlign = HorizontalAlignment.Value;
         _vAlign = VerticalAlignment.Value;

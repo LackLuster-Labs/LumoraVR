@@ -46,7 +46,7 @@ internal sealed class SettingsPageCardsTemplate : ListingRowTemplate
     private (float Name, float Line) WordsOf(SettingsPage page, float width)
     {
         float room = width - WordsLeft - WordsRight;
-        return (_fit.Block(_fonts.Strong, page.Title.Resolve(), NameSize, room), _fit.Block(_fonts.Body, page.CardLine, SettingsMetrics.HintSize, room));
+        return (_fit.Block(_fonts.Strong, page.Title.Resolve(), NameSize * EngineSettings.TextScale, room), _fit.Block(_fonts.Body, page.CardLine, SettingsMetrics.RowHintSize, room));
     }
 
     public override float HeightFor(ListingItem item)

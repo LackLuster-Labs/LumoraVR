@@ -194,6 +194,37 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
         Passes.ElementsRemoving += OnPassesRemoving;
     }
 
+    // Uploaded shaders can pulse from time, audio, textures or live parameters. A fixed local
+    // material covers all four without rewriting the source or its synced list of uniforms.
+    private const string StaticSurface = """
+        shader_type spatial;
+        render_mode unshaded, fog_disabled;
+        void fragment() {
+            ALBEDO = vec3(0.08);
+        }
+        """;
+
+    private static bool UseStaticSurface => EngineSettings.ReduceFlashing && EngineSettings.StaticCustomMaterials;
+    private bool _lastStaticSurface;
+
+    public override void OnStart()
+    {
+        base.OnStart();
+        _lastStaticSurface = UseStaticSurface;
+        EngineSettings.Changed += OnAccessibilityChanged;
+    }
+
+    private void OnAccessibilityChanged()
+    {
+        bool enabled = UseStaticSurface;
+        if (_lastStaticSurface == enabled || IsDestroyed) return;
+        _lastStaticSurface = enabled;
+        World?.RunSynchronously(() =>
+        {
+            if (!IsDestroyed) ForceUpdate();
+        });
+    }
+
     protected override void UpdateMaterial(MaterialAsset asset)
     {
         _isUpdatingMaterial = true;
@@ -204,6 +235,8 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
             asset.SetFloat("RenderQueue", RenderQueue.Value);
 
             var shaderPath = ShaderPath.Value;
+            bool suppress = UseStaticSurface;
+            bool replaceMain = suppress && string.IsNullOrWhiteSpace(shaderPath);
             if (!string.IsNullOrWhiteSpace(shaderPath))
             {
                 asset.SetCustomShader(shaderPath);
@@ -222,7 +255,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                 {
                     if (string.IsNullOrWhiteSpace(shaderPath))
                     {
-                        asset.SetCustomShaderSource(WithModes(validation.CompileSource));
+                        asset.SetCustomShaderSource(replaceMain ? StaticSurface : WithModes(validation.CompileSource));
                         mainDraws = true;
                     }
                     CheckPasses(shaderSource!, mainDraws);
@@ -240,9 +273,11 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
             if (!passesChecked)
                 CheckPasses(shaderSource, false);
             // before the values so a pass made now gets every one of them
-            asset.SetCustomPassSources(_passSources);
+            asset.SetCustomPassSources(suppress ? Array.Empty<string>() : _passSources);
 
-            ApplyParameters(asset);
+            // Engine shaders loaded by path still need their parameters, including UI textures.
+            if (!replaceMain)
+                ApplyParameters(asset);
         }
         finally
         {
@@ -1092,6 +1127,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
 
     public override void OnDestroy()
     {
+        EngineSettings.Changed -= OnAccessibilityChanged;
         Parameters.ElementsAdded -= OnParametersAdded;
         Parameters.ElementsRemoving -= OnParametersRemoving;
         Passes.ElementsAdded -= OnPassesAdded;

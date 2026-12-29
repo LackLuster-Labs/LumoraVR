@@ -13,7 +13,7 @@ internal sealed class SettingsSectionTemplate : ListingRowTemplate
 
     public SettingsSectionTemplate(SettingsFonts fonts) => _fonts = fonts;
 
-    public override float Height => SettingsMetrics.SectionHeight;
+    public override float Height => SettingsMetrics.SectionHeight * EngineSettings.TextScale;
     public override bool UsesRowBackground => false;
     public override float GapAbove => 4f;
     public override float GapTo(ListingRowTemplate next, float spacing) => 0f;

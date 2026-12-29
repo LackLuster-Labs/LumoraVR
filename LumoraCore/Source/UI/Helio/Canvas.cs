@@ -20,6 +20,9 @@ namespace Helio.UI;
 [ComponentCategory("UI/Helio")]
 public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILaserAxisTarget, ILaserSecondaryTarget, ITouchSurface
 {
+    // Local menus follow accessibility settings by default. Overlays scaled as a whole opt out.
+    internal bool? FollowTextScale { get; set; }
+
     private sealed class PointerState
     {
         public IUIPointerTarget? Hovered;

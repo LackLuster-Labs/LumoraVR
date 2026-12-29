@@ -814,6 +814,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         // clips
         // it against whatever youre standing near
         var canvas = Slot.GetOrAttachComponent<Canvas>();
+        canvas.FollowTextScale = true;
         canvas.Overlay.Value = true;
         canvas.TopOverlay = true;
         canvas.SortingOrder.Value = KeyboardSortingOrder;

@@ -32,6 +32,12 @@ public sealed partial class SettingsScreen
                 "Settings.Page.Pointing.Blurb".AsLocale("How steady your laser is"));
         BuildLookingPage();
 
+        AddMovementControls(path);
+        AddTurning(path);
+    }
+
+    private void AddMovementControls(string path)
+    {
         Header(path, "Walking", "Settings.Movement.Section.Walking".AsLocale("Walking & Flying"));
         _entries.Add(path, new ListingCustom("locomotion", KindLocomotion, "Settings.Movement.Mode".AsLocale("Mode"))
         {
@@ -65,19 +71,6 @@ public sealed partial class SettingsScreen
             });
         Slider(path, "noclip", "Settings.Movement.NoclipSpeed".AsLocale("Noclip Speed"), SettingsCatalog.NoclipSpeed,
             () => EngineSettings.NoclipSpeed, v => EngineSettings.NoclipSpeed = v, v => $"{v:0.#} m/s");
-
-        Header(path, "Turning", "Settings.Movement.Section.Turning".AsLocale("Turning"));
-        var turning = ListingChoice.FromEnum<EngineSettings.TurnStyle>("turnmode", "Settings.Movement.TurnStyle".AsLocale("Turn Style"),
-            () => EngineSettings.TurnMode, v => EngineSettings.TurnMode = v);
-        turning.Options = new[] { "Quick.Turn.Snap".AsLocale("Snap").Resolve(), "Quick.Turn.Smooth".AsLocale("Smooth").Resolve() };
-        _entries.Add(path, turning);
-        // only one of these two is live at a time, the idle one greys out so the list doesn't reflow
-        var snap = Slider(path, "snapangle", "Settings.Movement.SnapAngle".AsLocale("Snap Angle"), SettingsCatalog.SnapTurnAngle,
-            () => EngineSettings.SnapTurnAngle, v => EngineSettings.SnapTurnAngle = v, v => $"{v:0}°");
-        snap.Tag = EngineSettings.TurnStyle.Snap;
-        var smooth = Slider(path, "smoothspeed", "Settings.Movement.SmoothTurnSpeed".AsLocale("Smooth Turn Speed"), SettingsCatalog.SmoothTurnSpeed,
-            () => EngineSettings.SmoothTurnSpeed, v => EngineSettings.SmoothTurnSpeed = v, v => $"{v:0}°/s");
-        smooth.Tag = EngineSettings.TurnStyle.Smooth;
     }
 
     private void BuildLookingPage()
@@ -105,12 +98,7 @@ public sealed partial class SettingsScreen
                 DetailText = "Settings.Movement.FreeLookKey.Hint".AsLocale("The mouse turns only your head, your body keeps facing the same way. Hold while the key is down, Toggle until you press it again"),
             });
         }
-        Header(path, "Laser", "Settings.Movement.Section.Laser".AsLocale("Laser"));
-        // read by every VR laser on cast, off = raw controller ray
-        Slider(path, "lasersmooth", "Settings.Movement.LaserSmoothing".AsLocale("Laser Smoothing"), SettingsCatalog.LaserSmoothing,
-            () => EngineSettings.LaserSmoothing, v => EngineSettings.LaserSmoothing = v,
-            v => v <= 0.001f ? OffLabel.Resolve() : $"{v:0.00}").DetailText =
-            "Settings.Movement.LaserSmoothing.Hint".AsLocale("Steadies the laser in VR, which then follows your hand a little later");
+        AddLaser(path);
     }
 
     private static readonly StickRole[] StickRoleOrder =
@@ -141,5 +129,31 @@ public sealed partial class SettingsScreen
             },
             DetailText = hint,
         });
+    }
+
+    private void AddTurning(string path)
+    {
+        Header(path, "Turning", "Settings.Movement.Section.Turning".AsLocale("Turning"));
+        var turning = ListingChoice.FromEnum<EngineSettings.TurnStyle>("turnmode", "Settings.Movement.TurnStyle".AsLocale("Turn Style"),
+            () => EngineSettings.TurnMode, v => EngineSettings.TurnMode = v);
+        turning.Options = new[] { "Quick.Turn.Snap".AsLocale("Snap").Resolve(), "Quick.Turn.Smooth".AsLocale("Smooth").Resolve() };
+        _entries.Add(path, turning);
+        // only one of these two is live at a time, the idle one greys out so the list doesn't reflow
+        var snap = Slider(path, "snapangle", "Settings.Movement.SnapAngle".AsLocale("Snap Angle"), SettingsCatalog.SnapTurnAngle,
+            () => EngineSettings.SnapTurnAngle, v => EngineSettings.SnapTurnAngle = v, v => $"{v:0}°");
+        snap.Tag = EngineSettings.TurnStyle.Snap;
+        var smooth = Slider(path, "smoothspeed", "Settings.Movement.SmoothTurnSpeed".AsLocale("Smooth Turn Speed"), SettingsCatalog.SmoothTurnSpeed,
+            () => EngineSettings.SmoothTurnSpeed, v => EngineSettings.SmoothTurnSpeed = v, v => $"{v:0}°/s");
+        smooth.Tag = EngineSettings.TurnStyle.Smooth;
+    }
+
+    private void AddLaser(string path)
+    {
+        Header(path, "Laser", "Settings.Movement.Section.Laser".AsLocale("Laser"));
+        // read by every VR laser on cast, off = raw controller ray
+        Slider(path, "lasersmooth", "Settings.Movement.LaserSmoothing".AsLocale("Laser Smoothing"), SettingsCatalog.LaserSmoothing,
+            () => EngineSettings.LaserSmoothing, v => EngineSettings.LaserSmoothing = v,
+            v => v <= 0.001f ? OffLabel.Resolve() : $"{v:0.00}").DetailText =
+            "Settings.Movement.LaserSmoothing.Hint".AsLocale("Steadies the laser in VR, which then follows your hand a little later");
     }
 }

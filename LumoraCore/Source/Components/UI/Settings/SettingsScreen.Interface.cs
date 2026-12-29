@@ -258,6 +258,12 @@ public sealed partial class SettingsScreen
     private void BuildPointerPage()
     {
         const string path = PointerPath;
+        AddPointerControls(path);
+        AddTooltipControls(path);
+    }
+
+    private void AddPointerControls(string path)
+    {
         Header(path, "ContextMenu", "Settings.Interface.Section.ContextMenu".AsLocale("Context Menu"));
         if (!Engine.IsStandaloneHeadset)
         {
@@ -292,7 +298,10 @@ public sealed partial class SettingsScreen
         var thickness = Slider(path, "reticlethickness", "Settings.Interface.ReticleThickness".AsLocale("Thickness"), SettingsCatalog.ReticleThickness,
             () => EngineSettings.ReticleThickness, v => EngineSettings.ReticleThickness = v, v => $"{v:0.#} px");
         thickness.Tag = "reticle";
+    }
 
+    private void AddTooltipControls(string path)
+    {
         Header(path, "Tooltips", "Settings.Interface.Section.Tooltips".AsLocale("Tooltips"));
         Toggle(path, "tooltips", "Settings.Interface.Tooltips".AsLocale("Show Tooltips"),
             () => EngineSettings.Tooltips, v => EngineSettings.Tooltips = v,
@@ -374,7 +383,11 @@ public sealed partial class SettingsScreen
 
     private void BuildNoticesPage()
     {
-        const string path = NoticesPath;
+        AddNoticeControls(NoticesPath);
+    }
+
+    private void AddNoticeControls(string path)
+    {
         Header(path, "Tell", "Settings.Interface.Section.TellMe".AsLocale("Tell me about"));
         Toggle(path, "noticejoins", "Settings.Interface.NoticeJoins".AsLocale("People Joining"),
             () => EngineSettings.NoticeJoins, v => EngineSettings.NoticeJoins = v,

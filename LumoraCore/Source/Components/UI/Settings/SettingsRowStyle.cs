@@ -17,6 +17,8 @@ internal static class SettingsMetrics
     public const float WordGap = 2f;
     public const float LabelSize = 14f;
     public const float HintSize = 12f;
+    public static float RowLabelSize => LabelSize * EngineSettings.TextScale;
+    public static float RowHintSize => HintSize * EngineSettings.TextScale;
 
     // the words get what the controls column leaves. below ColumnLeast and WordsLeast the control goes under them
     public const float Column = 330f;

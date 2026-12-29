@@ -303,7 +303,7 @@ public class PanelShell : UIComponent
         var canvasSlot = Slot.FindChildOrAdd("PanelCanvas");
         _canvasSlot = canvasSlot;
         _canvasRect = canvasSlot.GetOrAttachComponent<RectTransform>();
-        canvasSlot.GetOrAttachComponent<Canvas>();
+        canvasSlot.GetOrAttachComponent<Canvas>().FollowTextScale = true;
         _background = canvasSlot.GetOrAttachComponent<RoundedPanel>();
 
         // reconnect saved shells, retire the sprite backing, keep content -xlinka

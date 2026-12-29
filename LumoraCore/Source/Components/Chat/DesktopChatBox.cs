@@ -367,6 +367,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         rootRect.OffsetMin.Value = new float2(CanvasWidth * -0.5f, CanvasHeight * -0.5f);
         rootRect.OffsetMax.Value = new float2(CanvasWidth * 0.5f, CanvasHeight * 0.5f);
         _canvas = _canvasSlot.AttachComponent<Canvas>();
+        _canvas.FollowTextScale = false;
 
         // glass pane only while open, shut each line gets its own card
         _glass = SettingsUI.Fill(_canvasSlot, "Glass");
