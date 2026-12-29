@@ -175,6 +175,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         _pages.Clear();
         _pageOrder.Clear();
         AddCategory(GeneralPath, "settings", "Settings.Category.General".AsLocale("General"));
+        AddCategory(AccessibilityPath, "accessibility", "Settings.Category.Accessibility".AsLocale("Accessibility"));
         AddCategory(DevicesPath, "vr-controller", "Settings.Category.Devices".AsLocale("Devices"));
         AddCategory(AudioPath, "volume", "Settings.Category.Audio".AsLocale("Audio"));
         AddCategory("graphics", "image", "Settings.Category.Graphics".AsLocale("Graphics"));
@@ -193,6 +194,7 @@ public sealed partial class SettingsScreen : DashboardScreen
     {
         _entries.ClearAll();
         BuildGeneral();
+        BuildAccessibility();
         BuildDevices();
         BuildAudio();
         BuildGraphics();
@@ -326,7 +328,13 @@ public sealed partial class SettingsScreen : DashboardScreen
 
     private void ApplyTurnModeGating()
     {
-        var items = _entries.ItemsAt("movement");
+        ApplyTurnModeGating(MovementPath);
+        ApplyTurnModeGating(AccessibilityComfortPath);
+    }
+
+    private void ApplyTurnModeGating(string path)
+    {
+        var items = _entries.ItemsAt(path);
         for (int i = 0; i < items.Count; i++)
         {
             if (items[i].Tag is EngineSettings.TurnStyle style)

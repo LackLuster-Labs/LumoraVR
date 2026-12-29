@@ -18,29 +18,7 @@ public sealed partial class SettingsScreen
         _entries.Add(VRPath, new ListingLabel("vr.now", "Settings.Controls.InHand".AsLocale("In your hands"), DescribeVR) { Kind = KindProse });
 
         Header(VRPath, "Hands", "Settings.Controls.Section.Hands".AsLocale("Hands"));
-        _entries.Add(VRPath, new ListingChoice("primaryhand", "Settings.Controls.PrimaryHand".AsLocale("Primary hand"))
-        {
-            Options = new[]
-            {
-                "Settings.Controls.PrimaryHand.Left".AsLocale("Left").Resolve(),
-                "Settings.Controls.PrimaryHand.Right".AsLocale("Right").Resolve(),
-            },
-            Read = () => EngineSettings.PrimaryHand == Chirality.Left ? 0 : 1,
-            Write = index => EngineSettings.PrimaryHand = index == 0 ? Chirality.Left : Chirality.Right,
-            DetailText = "Settings.Controls.PrimaryHand.Hint".AsLocale("The hand you lead with, which menus and world scripts can ask about"),
-        });
-        // read by each hand as its grip closes in VR, the laser grab never reads it
-        var grab = ListingChoice.FromEnum<HandGrabMode>("handgrab", "Settings.Controls.HandGrab".AsLocale("Hand grab"),
-            () => EngineSettings.HandGrabMode, v => EngineSettings.HandGrabMode = v);
-        grab.Options = new[]
-        {
-            "Settings.Controls.HandGrab.Palm".AsLocale("Palm").Resolve(),
-            "Settings.Controls.HandGrab.Pinch".AsLocale("Pinch").Resolve(),
-            "Settings.Controls.HandGrab.Auto".AsLocale("Auto").Resolve(),
-            "Settings.Controls.HandGrab.Off".AsLocale("Off").Resolve(),
-        };
-        grab.DetailText = "Settings.Controls.HandGrab.Hint".AsLocale("Palm takes everything in reach, Pinch only the nearest thing, Auto pinches with the hand on its side, Off leaves grabbing to the laser");
-        _entries.Add(VRPath, grab);
+        AddHandControls(VRPath);
         Toggle(VRPath, "handposes", "Settings.Controls.HandPoses".AsLocale("Hands close on items"),
             () => EngineSettings.HandPosesOnItems, v => EngineSettings.HandPosesOnItems = v,
             "Settings.Controls.HandPoses.Hint".AsLocale("Your hand closes around items made for it. Off keeps it exactly where it is tracked"));
@@ -79,5 +57,32 @@ public sealed partial class SettingsScreen
                 : "Settings.Controls.VR.Each".AsLocale("{0} left, {1} right", inLeft, inRight)).Resolve();
         return (left ? "Settings.Controls.VR.Left".AsLocale("{0}, left only", inLeft)
             : "Settings.Controls.VR.Right".AsLocale("{0}, right only", inRight)).Resolve();
+    }
+
+    private void AddHandControls(string path)
+    {
+        _entries.Add(path, new ListingChoice("primaryhand", "Settings.Controls.PrimaryHand".AsLocale("Primary hand"))
+        {
+            Options = new[]
+            {
+                "Settings.Controls.PrimaryHand.Left".AsLocale("Left").Resolve(),
+                "Settings.Controls.PrimaryHand.Right".AsLocale("Right").Resolve(),
+            },
+            Read = () => EngineSettings.PrimaryHand == Chirality.Left ? 0 : 1,
+            Write = index => EngineSettings.PrimaryHand = index == 0 ? Chirality.Left : Chirality.Right,
+            DetailText = "Settings.Controls.PrimaryHand.Hint".AsLocale("The hand you lead with, which menus and world scripts can ask about"),
+        });
+        // read by each hand as its grip closes in VR, the laser grab never reads it
+        var grab = ListingChoice.FromEnum<HandGrabMode>("handgrab", "Settings.Controls.HandGrab".AsLocale("Hand grab"),
+            () => EngineSettings.HandGrabMode, v => EngineSettings.HandGrabMode = v);
+        grab.Options = new[]
+        {
+            "Settings.Controls.HandGrab.Palm".AsLocale("Palm").Resolve(),
+            "Settings.Controls.HandGrab.Pinch".AsLocale("Pinch").Resolve(),
+            "Settings.Controls.HandGrab.Auto".AsLocale("Auto").Resolve(),
+            "Settings.Controls.HandGrab.Off".AsLocale("Off").Resolve(),
+        };
+        grab.DetailText = "Settings.Controls.HandGrab.Hint".AsLocale("Palm takes everything in reach, Pinch only the nearest thing, Auto pinches with the hand on its side, Off leaves grabbing to the laser");
+        _entries.Add(path, grab);
     }
 }

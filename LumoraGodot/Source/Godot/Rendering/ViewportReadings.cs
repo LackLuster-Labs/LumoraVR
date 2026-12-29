@@ -41,38 +41,81 @@ internal sealed class ViewportReadings
 
     public double PassMs(int pass) { lock (_gate) return _passMs[pass]; }
 
-    // main thread. moves the stamps onto whichever camera the main view films with
-    public static void FollowCamera(Camera3D? camera)
+    private static FlashLimiter? _limiter;
+    private static Rid _filter;
+    private static readonly Rid[] Stamps = new Rid[PassStamps.Length];
+    private static bool _timing, _filtering;
+
+    // Camera has one compositor slot. Keep timing probes and the local filter on the same stack.
+    public static void FollowCamera(Camera3D? camera, bool timing, bool filtering)
     {
-        if (camera != null && !GodotObject.IsInstanceValid(camera))
-            camera = null;
-        if (ReferenceEquals(camera, _passCamera) || _passesRefused)
+        if (!GodotObject.IsInstanceValid(camera)) camera = null;
+        if (_passesRefused || (ReferenceEquals(camera, _passCamera) && timing == _timing && filtering == _filtering))
             return;
         if (!_passCompositor.IsValid)
         {
+            if (!timing && !filtering) return;
             if (RenderingServer.GetCurrentRenderingMethod() != "forward_plus")
             {
                 _passesRefused = true;
                 return;
             }
             _passCompositor = RenderingServer.CompositorCreate();
+        }
+        if (_passCamera != camera && GodotObject.IsInstanceValid(_passCamera))
+            RenderingServer.CameraSetCompositor(_passCamera!.GetCameraRid(), default);
+        if (filtering && (!_filtering || _passCamera != camera))
+        {
+            _limiter ??= new FlashLimiter();
+            _limiter.Reset();
+        }
+        if (timing != _timing || filtering != _filtering)
+        {
             var effects = new global::Godot.Collections.Array<Rid>();
-            for (int i = 0; i < PassStamps.Length; i++)
+            for (int i = 0; timing && i < PassStamps.Length; i++)
             {
-                var effect = RenderingServer.CompositorEffectCreate();
-                string mark = PassMarks[i];
-                // second argument is the render data, taken as a number so no wrapper object gets made per stamp
-                RenderingServer.CompositorEffectSetCallback(effect, PassStamps[i],
-                    Callable.From<int, int>((_, _) => RenderingServer.GetRenderingDevice()?.CaptureTimestamp(mark)));
-                effects.Add(effect);
+                if (!Stamps[i].IsValid)
+                {
+                    Stamps[i] = RenderingServer.CompositorEffectCreate();
+                    string mark = PassMarks[i];
+                    RenderingServer.CompositorEffectSetCallback(Stamps[i], PassStamps[i],
+                        Callable.From<int, int>((_, _) => RenderingServer.GetRenderingDevice()?.CaptureTimestamp(mark)));
+                }
+                effects.Add(Stamps[i]);
+            }
+            if (filtering)
+            {
+                if (!_filter.IsValid)
+                {
+                    _filter = RenderingServer.CompositorEffectCreate();
+                    RenderingServer.CompositorEffectSetFlag(_filter, RenderingServer.CompositorEffectFlags.AccessResolvedColor, true);
+                    RenderingServer.CompositorEffectSetCallback(_filter, RenderingServer.CompositorEffectCallbackType.PostTransparent,
+                        Callable.From<int, RenderData>(_limiter!.Render));
+                }
+                effects.Add(_filter);
             }
             RenderingServer.CompositorSetCompositorEffects(_passCompositor, effects);
         }
-        if (_passCamera != null && GodotObject.IsInstanceValid(_passCamera))
-            RenderingServer.CameraSetCompositor(_passCamera.GetCameraRid(), default);
         _passCamera = camera;
+        _timing = timing;
+        _filtering = filtering;
         if (camera != null)
-            RenderingServer.CameraSetCompositor(camera.GetCameraRid(), _passCompositor);
+            RenderingServer.CameraSetCompositor(camera.GetCameraRid(), timing || filtering ? _passCompositor : default);
+    }
+
+    public static void ReleaseCamera()
+    {
+        if (!_passCompositor.IsValid) return;
+        FollowCamera(null, false, false);
+        RenderingServer.FreeRid(_passCompositor);
+        if (_filter.IsValid) RenderingServer.FreeRid(_filter);
+        foreach (var stamp in Stamps)
+            if (stamp.IsValid) RenderingServer.FreeRid(stamp);
+        System.Array.Clear(Stamps);
+        _filter = _passCompositor = default;
+        if (_limiter != null)
+            RenderingServer.CallOnRenderThread(Callable.From(_limiter.Release));
+        _limiter = null;
     }
 
     // counts = draw calls and objects too, not only the measured times

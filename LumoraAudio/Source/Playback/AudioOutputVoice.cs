@@ -880,6 +880,26 @@ public sealed class AudioOutputVoice
         return tail;
     }
 
+    // Only the device mix counts. Excluded listeners never reach MixInto.
+    public volatile bool TrackDirection;
+    private long _lastDirectionalSound;
+
+    private void TrackSound(AudioListenerVoice listener, float distance, float gain)
+    {
+        if (TrackDirection && listener.Device != null && _peak * gain > 0.003f
+            && Spatializer.PositionedShare(_current, distance) > 0f)
+            Volatile.Write(ref _lastDirectionalSound, Stopwatch.GetTimestamp());
+    }
+
+    public bool RecentlyHeard
+    {
+        get
+        {
+            long last = Volatile.Read(ref _lastDirectionalSound);
+            return last != 0 && Stopwatch.GetTimestamp() - last < Stopwatch.Frequency / 4;
+        }
+    }
+
     internal void MixInto(AudioListenerVoice listener, int frame)
     {
         if (_wideSignal || listener.IsSurround || _current.Speakers != AudioSpeakerTarget.Auto)
@@ -900,6 +920,7 @@ public sealed class AudioOutputVoice
         Spatializer.ChannelGains(_current, listenerParams, delta, distance, shape, Space.Simulator.SampleRate,
             out float left, out float right, out BinauralCues cues);
 
+        TrackSound(listener, distance, MathF.Max(left, right));
         _pairs.TryGetValue(listener, out PairGain previous);
         _pairs[listener] = new PairGain { Left = left, Right = right };
 
@@ -946,6 +967,7 @@ public sealed class AudioOutputVoice
         float distance = delta.Length;
         if (!float.IsFinite(distance)) distance = 0f;
         float shape = Spatializer.ShapeGain(_current, distance);
+        TrackSound(listener, distance, shape * _current.Volume);
 
         AudioSpeakerLayout bus = listener.Bus;
         AudioSpeakerLayout signal = _routedSignal;

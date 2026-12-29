@@ -146,6 +146,9 @@ public static class SettingsCatalog
     public static readonly SettingRange Bloom = new(0f, 2f, 0.05f);
     // off at 0. the renderer uses a wider scale, the applier maps it
     public static readonly SettingRange AmbientOcclusion = new(0f, 1f, 0.05f);
+    public static readonly SettingRange TextScale = new(0.8f, 1.5f, 0.05f);
+    public static readonly SettingRange CursorScale = new(0.5f, 3f, 0.05f);
+    public static readonly SettingRange AudioBalance = new(-1f, 1f, 0.05f);
     public static readonly SettingRange SnapTurnAngle = new(10f, 90f, 5f);
     public static readonly SettingRange PhotoTimerSeconds = new(2f, 30f, 1f);
     public static readonly SettingRange SmoothTurnSpeed = new(30f, 720f, 5f) { Most = 1440f };

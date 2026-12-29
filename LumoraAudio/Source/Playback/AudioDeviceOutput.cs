@@ -46,8 +46,26 @@ public sealed class AudioDeviceOutput
         }
     }
 
+    // Local stereo listening preferences. Leave the separate stream mix untouched.
+    public bool MonoAudio { get; set; }
+    public float Balance { get; set; }
+
+    internal static void ApplyListeningPreferences(Span<StereoSample> buffer, bool mono, float balance)
+    {
+        if (!mono && balance == 0f) return;
+        float left = System.Math.Clamp(1f - balance, 0f, 1f);
+        float right = System.Math.Clamp(1f + balance, 0f, 1f);
+        for (int i = 0; i < buffer.Length; i++)
+        {
+            var sample = buffer[i];
+            if (mono) sample = new StereoSample((sample.left + sample.right) * 0.5f);
+            buffer[i] = new StereoSample(sample.left * left, sample.right * right);
+        }
+    }
+
     internal void Finish(Span<StereoSample> buffer)
     {
+        ApplyListeningPreferences(buffer, MonoAudio, Balance);
         Spatializer.ApplyVolume(buffer, Volume);
         _limiter.Process(buffer, Simulator.SampleRate);
         Spatializer.ClampFullScale(buffer);

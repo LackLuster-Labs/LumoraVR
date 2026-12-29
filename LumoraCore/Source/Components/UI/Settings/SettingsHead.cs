@@ -79,8 +79,8 @@ internal sealed class SettingsHead
         _measures = _fit.Measures;
         bool back = BackSlot.ActiveSelf.Value;
         float left = back ? BackSize + BackGap : 0f, room = MathF.Max(40f, width - left);
-        float title = MathF.Ceiling(SettingsRowFit.LineOf(_fonts.Strong, TitleSize));
-        float line = _line.Content.Value.Length == 0 ? 0f : _fit.Block(_fonts.Body, _line.Content.Value, LineSize, room);
+        float title = MathF.Ceiling(SettingsRowFit.LineOf(_fonts.Strong, TitleSize * EngineSettings.TextScale));
+        float line = _line.Content.Value.Length == 0 ? 0f : _fit.Block(_fonts.Body, _line.Content.Value, LineSize * EngineSettings.TextScale, room);
         float height = title + (line > 0f ? LineGap + line : 0f);
         if (back)
             height = MathF.Max(height, BackSize);

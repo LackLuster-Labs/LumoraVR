@@ -236,6 +236,7 @@ public sealed class NameplateManager : UserRootPart
         Slot.GetOrAttachComponent<ImmutableComponent>();
         plate.GetOrAttachComponent<ImmutableComponent>();
         _plate = plate;
+        plate.LocalScale.Value = float3.One * EngineSettings.TextScale;
         _plateVisible = NameplateVisibility.Shows(_user);
         plate.ActiveSelf.Value = _plateVisible;
 
@@ -289,6 +290,10 @@ public sealed class NameplateManager : UserRootPart
         }
 
         UpdateVisibility();
+        // The plate is local. Scale the whole layout so badges and the hit target follow the name.
+        var localScale = float3.One * EngineSettings.TextScale;
+        if (!_plate.LocalScale.Value.Equals(localScale))
+            _plate.LocalScale.Value = localScale;
         if (!_plateVisible)
             return;
 

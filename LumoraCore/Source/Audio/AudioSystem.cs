@@ -538,6 +538,8 @@ public sealed class AudioSystem : IDisposable
         }
 
         Simulator.PrimaryOutput.Volume = _master;
+        Simulator.PrimaryOutput.MonoAudio = EngineSettings.MonoAudio;
+        Simulator.PrimaryOutput.Balance = EngineSettings.AudioBalance;
         Simulator.StreamOutput.Volume = _master;
         ApplyStreamOutput();
         ApplySpeakers();
