@@ -2244,7 +2244,6 @@ public partial class LumoraEngineRunner : Node
 			SendDebugNetwork(delta);
 		}
 
-		Lumora.Godot.Hooks.LightHook.AdvanceLightFades(delta);
 		_headOutput?.UpdatePositioning(_engine);
 		// your tracked parts as this frame left them, the latch moves them on from here every view frame
 		// the origin, what rides with you and the latch bases all go over to this frame here in one step, nothing
@@ -2255,8 +2254,8 @@ public partial class LumoraEngineRunner : Node
 		_chatOverlay?.Tick(_engine);
 		_loadingOverlay?.Tick(_engine);
 		_noticeOverlay?.Tick(_engine);
-		ViewportReadings.FollowCamera(_headOutput?.ActiveCamera, telemetry, Lumora.Core.EngineSettings.ReduceFlashing);
-		_soundArrows.Tick(_headOutput?.ActiveCamera, _engine?.WorldManager?.FocusedWorld?.Audio);
+		ViewportReadings.FollowCamera(_headOutput?.CurrentCamera, telemetry, Lumora.Core.EngineSettings.ReduceFlashing);
+		_soundArrows.Tick(_headOutput?.CurrentCamera, _engine?.WorldManager?.FocusedWorld?.Audio);
 #if GODOT_PC
 		if (ShouldUseSteam())
 			SteamDeckBridge.Tick(_inputInterface, GetViewport());
