@@ -62,7 +62,7 @@ internal sealed class FlashLimiter
             float scale = gain / (1.0 + max(0.0, peak - 1.0) * (1.0 - gain));
             imageStore(scene, p, vec4(current.rgb * scale, current.a));
         }
-		""";
+    """;
 
     private readonly StringName _context = new("lumora_flash_limiter");
     private readonly StringName _history = new("view_brightness");
