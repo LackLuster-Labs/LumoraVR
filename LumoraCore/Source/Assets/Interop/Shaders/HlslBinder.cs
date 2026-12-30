@@ -114,17 +114,17 @@ internal sealed class HlslBinder
             case "void":
                 return HlslType.Void;
             case "vector":
-                {
-                    var s = r.Args.Count > 0 ? Scalar(r.Args[0]) : HlslScalar.Float;
-                    int n = r.Args.Count > 1 && int.TryParse(r.Args[1], out var nn) ? nn : 4;
-                    return HlslType.Vector(s, n);
-                }
+            {
+                var s = r.Args.Count > 0 ? Scalar(r.Args[0]) : HlslScalar.Float;
+                int n = r.Args.Count > 1 && int.TryParse(r.Args[1], out var nn) ? nn : 4;
+                return HlslType.Vector(s, n);
+            }
             case "matrix":
-                {
-                    int rows = r.Args.Count > 1 && int.TryParse(r.Args[1], out var rr) ? rr : 4;
-                    int cols = r.Args.Count > 2 && int.TryParse(r.Args[2], out var cc) ? cc : 4;
-                    return HlslType.Matrix(rows, cols);
-                }
+            {
+                int rows = r.Args.Count > 1 && int.TryParse(r.Args[1], out var rr) ? rr : 4;
+                int cols = r.Args.Count > 2 && int.TryParse(r.Args[2], out var cc) ? cc : 4;
+                return HlslType.Matrix(rows, cols);
+            }
             case "sampler":
             case "sampler2D":
             case "sampler2D_float":
@@ -215,32 +215,32 @@ internal sealed class HlslBinder
             case CallExpr { Kind: CallKind.Constructor or CallKind.Unresolved, Args.Count: 1 } call when IsScalarTypeName(call.Name):
                 return ConstInt(call.Args[0]);
             case NameExpr n:
-                {
-                    var g = n.Symbol?.Global ?? (_globals.TryGetValue(n.Name, out var s) ? s.Global : null);
-                    if (g != null && g.Const && g.Init != null && g.Dims.Count == 0)
-                        return ConstInt(g.Init);
-                    if (n.Symbol is { Kind: SymbolKind.Local, Const: true, ConstInit: { } init })
-                        return ConstInt(init);
-                    return null;
-                }
+            {
+                var g = n.Symbol?.Global ?? (_globals.TryGetValue(n.Name, out var s) ? s.Global : null);
+                if (g != null && g.Const && g.Init != null && g.Dims.Count == 0)
+                    return ConstInt(g.Init);
+                if (n.Symbol is { Kind: SymbolKind.Local, Const: true, ConstInit: { } init })
+                    return ConstInt(init);
+                return null;
+            }
             case BinaryExpr b:
+            {
+                if (ConstInt(b.Left) is not { } l2 || ConstInt(b.Right) is not { } r2)
+                    return null;
+                return b.Op switch
                 {
-                    if (ConstInt(b.Left) is not { } l2 || ConstInt(b.Right) is not { } r2)
-                        return null;
-                    return b.Op switch
-                    {
-                        "+" => l2 + r2,
-                        "-" => l2 - r2,
-                        "*" => l2 * r2,
-                        "/" => r2 == 0 ? null : l2 / r2,
-                        "%" => r2 == 0 ? null : l2 % r2,
-                        "<<" => l2 << (int)r2,
-                        ">>" => l2 >> (int)r2,
-                        "&" => l2 & r2,
-                        "|" => l2 | r2,
-                        _ => null,
-                    };
-                }
+                    "+" => l2 + r2,
+                    "-" => l2 - r2,
+                    "*" => l2 * r2,
+                    "/" => r2 == 0 ? null : l2 / r2,
+                    "%" => r2 == 0 ? null : l2 % r2,
+                    "<<" => l2 << (int)r2,
+                    ">>" => l2 >> (int)r2,
+                    "&" => l2 & r2,
+                    "|" => l2 | r2,
+                    _ => null,
+                };
+            }
         }
         return null;
     }
@@ -509,83 +509,83 @@ internal sealed class HlslBinder
             case LiteralExpr l:
                 return HlslType.OfScalar(l.Scalar);
             case NameExpr n:
-                {
-                    var sym = Lookup(n.Name, n.Line);
-                    n.Symbol = sym;
-                    UseSymbol(sym);
-                    return sym.Type;
-                }
+            {
+                var sym = Lookup(n.Name, n.Line);
+                n.Symbol = sym;
+                UseSymbol(sym);
+                return sym.Type;
+            }
             case MemberExpr m:
                 return BindMember(m);
             case IndexExpr ix:
+            {
+                var target = BindExpr(ix.Target);
+                BindExpr(ix.Index);
+                return target.Kind switch
                 {
-                    var target = BindExpr(ix.Target);
-                    BindExpr(ix.Index);
-                    return target.Kind switch
-                    {
-                        HlslTypeKind.Array => target.Element!,
-                        HlslTypeKind.Vector => HlslType.OfScalar(target.Scalar),
-                        HlslTypeKind.Matrix => HlslType.Vector(HlslScalar.Float, target.Cols),
-                        _ => throw new ShaderConversionException("something that is not a list is indexed"),
-                    };
-                }
+                    HlslTypeKind.Array => target.Element!,
+                    HlslTypeKind.Vector => HlslType.OfScalar(target.Scalar),
+                    HlslTypeKind.Matrix => HlslType.Vector(HlslScalar.Float, target.Cols),
+                    _ => throw new ShaderConversionException("something that is not a list is indexed"),
+                };
+            }
             case CallExpr c:
                 return BindCall(c);
             case CastExpr cast:
-                {
-                    var type = Resolve(cast.TypeRef, cast.Dims);
-                    Mark(type);
-                    var from = BindExpr(cast.Operand, type.Kind == HlslTypeKind.Struct ? null : null);
-                    if (type.Kind == HlslTypeKind.Struct && !(from.Kind == HlslTypeKind.Struct && ReferenceEquals(from.Struct, type.Struct))
-                        && ConstInt(cast.Operand) != 0)
-                        throw new ShaderConversionException("a value is cast to a struct");
-                    return type;
-                }
+            {
+                var type = Resolve(cast.TypeRef, cast.Dims);
+                Mark(type);
+                var from = BindExpr(cast.Operand, type.Kind == HlslTypeKind.Struct ? null : null);
+                if (type.Kind == HlslTypeKind.Struct && !(from.Kind == HlslTypeKind.Struct && ReferenceEquals(from.Struct, type.Struct))
+                    && ConstInt(cast.Operand) != 0)
+                    throw new ShaderConversionException("a value is cast to a struct");
+                return type;
+            }
             case UnaryExpr u:
+            {
+                var t = BindExpr(u.Operand);
+                if (u.Op is "++" or "--")
+                    MarkWritten(u.Operand);
+                return u.Op switch
                 {
-                    var t = BindExpr(u.Operand);
-                    if (u.Op is "++" or "--")
-                        MarkWritten(u.Operand);
-                    return u.Op switch
-                    {
-                        "!" => t.IsNumeric ? HlslType.Vector(HlslScalar.Bool, t.IsMatrix ? 1 : t.Width) : HlslType.Bool,
-                        "-" or "+" => t.Scalar == HlslScalar.Bool ? t.WithScalar(HlslScalar.Int) : t,
-                        _ => t,
-                    };
-                }
+                    "!" => t.IsNumeric ? HlslType.Vector(HlslScalar.Bool, t.IsMatrix ? 1 : t.Width) : HlslType.Bool,
+                    "-" or "+" => t.Scalar == HlslScalar.Bool ? t.WithScalar(HlslScalar.Int) : t,
+                    _ => t,
+                };
+            }
             case BinaryExpr b:
                 return BindBinary(b);
             case AssignExpr a:
-                {
-                    var target = BindExpr(a.Target);
-                    MarkWritten(a.Target);
-                    BindExpr(a.Value, a.Op == "=" ? target : null);
-                    return target;
-                }
+            {
+                var target = BindExpr(a.Target);
+                MarkWritten(a.Target);
+                BindExpr(a.Value, a.Op == "=" ? target : null);
+                return target;
+            }
             case TernaryExpr t:
-                {
-                    var c = BindExpr(t.Condition);
-                    var a = BindExpr(t.Then, expected);
-                    var b = BindExpr(t.Else, expected);
-                    if (a.Kind == HlslTypeKind.Struct || b.Kind == HlslTypeKind.Struct)
-                        return a;
-                    var common = Common(a, b);
-                    if (c.IsVector && common.IsScalar)
-                        common = common.WithWidth(c.Width);
-                    return common;
-                }
+            {
+                var c = BindExpr(t.Condition);
+                var a = BindExpr(t.Then, expected);
+                var b = BindExpr(t.Else, expected);
+                if (a.Kind == HlslTypeKind.Struct || b.Kind == HlslTypeKind.Struct)
+                    return a;
+                var common = Common(a, b);
+                if (c.IsVector && common.IsScalar)
+                    common = common.WithWidth(c.Width);
+                return common;
+            }
             case InitListExpr list:
                 if (expected == null)
                     throw new ShaderConversionException("a brace list stands where no type is known");
                 BindInitList(list, expected);
                 return expected;
             case CommaExpr comma:
-                {
-                    HlslType last = HlslType.Void;
-                    foreach (var item in comma.Items)
-                        last = BindExpr(item);
-                    return last;
-                }
+            {
+                HlslType last = HlslType.Void;
+                foreach (var item in comma.Items)
+                    last = BindExpr(item);
+                return last;
+            }
         }
         throw new ShaderConversionException("an expression of an unknown shape");
     }
@@ -709,43 +709,43 @@ internal sealed class HlslBinder
         {
             case "&&":
             case "||":
-                {
-                    b.Operand = HlslType.Bool;
-                    int w = System.Math.Max(l.IsVector ? l.Width : 1, r.IsVector ? r.Width : 1);
-                    return HlslType.Vector(HlslScalar.Bool, w);
-                }
+            {
+                b.Operand = HlslType.Bool;
+                int w = System.Math.Max(l.IsVector ? l.Width : 1, r.IsVector ? r.Width : 1);
+                return HlslType.Vector(HlslScalar.Bool, w);
+            }
             case "==":
             case "!=":
             case "<":
             case ">":
             case "<=":
             case ">=":
-                {
-                    var common = Common(l.Scalar == HlslScalar.Bool && r.Scalar == HlslScalar.Bool ? l : l.Scalar == HlslScalar.Bool ? l.WithScalar(HlslScalar.Int) : l,
-                        r.Scalar == HlslScalar.Bool && l.Scalar != HlslScalar.Bool ? r.WithScalar(HlslScalar.Int) : r);
-                    b.Operand = common;
-                    return HlslType.Vector(HlslScalar.Bool, common.IsMatrix ? 1 : common.Width);
-                }
+            {
+                var common = Common(l.Scalar == HlslScalar.Bool && r.Scalar == HlslScalar.Bool ? l : l.Scalar == HlslScalar.Bool ? l.WithScalar(HlslScalar.Int) : l,
+                    r.Scalar == HlslScalar.Bool && l.Scalar != HlslScalar.Bool ? r.WithScalar(HlslScalar.Int) : r);
+                b.Operand = common;
+                return HlslType.Vector(HlslScalar.Bool, common.IsMatrix ? 1 : common.Width);
+            }
             case "<<":
             case ">>":
             case "&":
             case "|":
             case "^":
-                {
-                    var common = Common(l.Scalar == HlslScalar.Float ? l.WithScalar(HlslScalar.Int) : l, r.Scalar == HlslScalar.Float ? r.WithScalar(HlslScalar.Int) : r);
-                    if (common.Scalar == HlslScalar.Bool)
-                        common = common.WithScalar(HlslScalar.Int);
-                    b.Operand = common;
-                    return common;
-                }
+            {
+                var common = Common(l.Scalar == HlslScalar.Float ? l.WithScalar(HlslScalar.Int) : l, r.Scalar == HlslScalar.Float ? r.WithScalar(HlslScalar.Int) : r);
+                if (common.Scalar == HlslScalar.Bool)
+                    common = common.WithScalar(HlslScalar.Int);
+                b.Operand = common;
+                return common;
+            }
             default:
-                {
-                    var common = Common(l, r);
-                    if (common.Scalar == HlslScalar.Bool)
-                        common = common.WithScalar(HlslScalar.Int);
-                    b.Operand = common;
-                    return common;
-                }
+            {
+                var common = Common(l, r);
+                if (common.Scalar == HlslScalar.Bool)
+                    common = common.WithScalar(HlslScalar.Int);
+                b.Operand = common;
+                return common;
+            }
         }
     }
 
@@ -889,38 +889,38 @@ internal sealed class HlslBinder
         {
             case IntrinsicArgs.Float:
             case IntrinsicArgs.Numeric:
+            {
+                if (args.Any(a => a.IsMatrix))
                 {
-                    if (args.Any(a => a.IsMatrix))
-                    {
-                        if (intrinsic.Return == IntrinsicReturn.Same && args.Count == 1)
-                            return args[0];
-                        throw new ShaderConversionException($"'{c.Name}' is used on a matrix");
-                    }
-                    int width = GenericWidth(args);
-                    var scalar = HlslScalar.Float;
-                    if (intrinsic.Args == IntrinsicArgs.Numeric && args.All(a => a.Scalar is HlslScalar.Int or HlslScalar.UInt or HlslScalar.Bool))
-                        scalar = args.Any(a => a.Scalar == HlslScalar.UInt) ? HlslScalar.UInt : HlslScalar.Int;
-                    var common = HlslType.Vector(scalar, width);
-                    c.Constructed = common;
-                    return intrinsic.Return switch
-                    {
-                        IntrinsicReturn.Same => common,
-                        IntrinsicReturn.Scalar => HlslType.Float,
-                        IntrinsicReturn.Bool => HlslType.Vector(HlslScalar.Bool, width),
-                        IntrinsicReturn.BoolScalar => HlslType.Bool,
-                        IntrinsicReturn.Vec3 => HlslType.Vector(HlslScalar.Float, 3),
-                        _ => common,
-                    };
+                    if (intrinsic.Return == IntrinsicReturn.Same && args.Count == 1)
+                        return args[0];
+                    throw new ShaderConversionException($"'{c.Name}' is used on a matrix");
                 }
+                int width = GenericWidth(args);
+                var scalar = HlslScalar.Float;
+                if (intrinsic.Args == IntrinsicArgs.Numeric && args.All(a => a.Scalar is HlslScalar.Int or HlslScalar.UInt or HlslScalar.Bool))
+                    scalar = args.Any(a => a.Scalar == HlslScalar.UInt) ? HlslScalar.UInt : HlslScalar.Int;
+                var common = HlslType.Vector(scalar, width);
+                c.Constructed = common;
+                return intrinsic.Return switch
+                {
+                    IntrinsicReturn.Same => common,
+                    IntrinsicReturn.Scalar => HlslType.Float,
+                    IntrinsicReturn.Bool => HlslType.Vector(HlslScalar.Bool, width),
+                    IntrinsicReturn.BoolScalar => HlslType.Bool,
+                    IntrinsicReturn.Vec3 => HlslType.Vector(HlslScalar.Float, 3),
+                    _ => common,
+                };
+            }
         }
         switch (c.Name)
         {
             case "refract":
-                {
-                    var v = HlslType.Vector(HlslScalar.Float, GenericWidth(args.Take(2).ToList()));
-                    c.Constructed = v;
-                    return v;
-                }
+            {
+                var v = HlslType.Vector(HlslScalar.Float, GenericWidth(args.Take(2).ToList()));
+                c.Constructed = v;
+                return v;
+            }
             case "any":
             case "all":
                 return HlslType.Bool;

@@ -517,12 +517,12 @@ public sealed class ParticleColliderSet
             case ParticleColliderKind.Mesh:
                 return ((ParticleTriangleTree)entry.Shape!).Raycast(o, d, maxT, out t, out normal);
             case ParticleColliderKind.Convex:
-                {
-                    var hull = (ParticleConvexShape)entry.Shape!;
-                    if (hull.Raycast(o, d, maxT, out t, out normal))
-                        return true;
-                    return pushed = hull.Skin(o, entry.SkinLocal, out normal, out point);
-                }
+            {
+                var hull = (ParticleConvexShape)entry.Shape!;
+                if (hull.Raycast(o, d, maxT, out t, out normal))
+                    return true;
+                return pushed = hull.Skin(o, entry.SkinLocal, out normal, out point);
+            }
             default:
                 t = 0f;
                 normal = float3.Up;

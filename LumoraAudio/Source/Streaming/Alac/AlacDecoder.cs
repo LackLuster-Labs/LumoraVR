@@ -81,38 +81,38 @@ internal sealed class AlacDecoder
                 case IdSingle:
                 case IdLfe:
                 case IdPair:
-                    {
-                        bool pair = id == IdPair;
-                        if (channel + (pair ? 2 : 1) > channels)
-                            throw new InvalidDataException("an ALAC packet holds more channels than its setup");
-                        bits.Skip(4);
-                        int got = Element(ref bits, pair, channel, interleaved);
-                        if (frames >= 0 && got != frames)
-                            throw new InvalidDataException("the channels of an ALAC packet disagree on its length");
-                        frames = got;
-                        channel += pair ? 2 : 1;
-                        break;
-                    }
+                {
+                    bool pair = id == IdPair;
+                    if (channel + (pair ? 2 : 1) > channels)
+                        throw new InvalidDataException("an ALAC packet holds more channels than its setup");
+                    bits.Skip(4);
+                    int got = Element(ref bits, pair, channel, interleaved);
+                    if (frames >= 0 && got != frames)
+                        throw new InvalidDataException("the channels of an ALAC packet disagree on its length");
+                    frames = got;
+                    channel += pair ? 2 : 1;
+                    break;
+                }
                 case IdData:
-                    {
-                        bits.Skip(4);
-                        bool align = bits.ReadBit();
-                        int count = (int)bits.Read(8);
-                        if (count == 255)
-                            count += (int)bits.Read(8);
-                        if (align)
-                            bits.Align();
-                        bits.Skip(8 * count);
-                        break;
-                    }
+                {
+                    bits.Skip(4);
+                    bool align = bits.ReadBit();
+                    int count = (int)bits.Read(8);
+                    if (count == 255)
+                        count += (int)bits.Read(8);
+                    if (align)
+                        bits.Align();
+                    bits.Skip(8 * count);
+                    break;
+                }
                 case IdFill:
-                    {
-                        int count = (int)bits.Read(4);
-                        if (count == 15)
-                            count += (int)bits.Read(8) - 1;
-                        bits.Skip(8 * count);
-                        break;
-                    }
+                {
+                    int count = (int)bits.Read(4);
+                    if (count == 15)
+                        count += (int)bits.Read(8) - 1;
+                    bits.Skip(8 * count);
+                    break;
+                }
                 case IdEnd:
                     if (channel != channels || frames < 0)
                         throw new InvalidDataException("an ALAC packet holds fewer channels than its setup");

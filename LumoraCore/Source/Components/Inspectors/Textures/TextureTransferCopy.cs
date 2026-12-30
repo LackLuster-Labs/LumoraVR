@@ -533,10 +533,10 @@ public static class TextureTransferCopy
                 return SameOn(component, mirror);
             case ISyncMember member when member is SyncElement { Parent: Component owner }
                                         && SameOn(owner, mirror) is Worker twin:
-                {
-                    int index = owner.IndexOfMember(member);
-                    return index >= 0 && index < twin.SyncMemberCount ? twin.GetSyncMember(index) as IWorldElement : null;
-                }
+            {
+                int index = owner.IndexOfMember(member);
+                return index >= 0 && index < twin.SyncMemberCount ? twin.GetSyncMember(index) as IWorldElement : null;
+            }
         }
         return null;
     }

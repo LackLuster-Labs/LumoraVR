@@ -79,13 +79,13 @@ public sealed class FluidRequestJudge
                 }
                 break;
             case FluidRequestKind.UndoPour:
-                {
-                    int origin = ledger.FindOrigin(user, request.Number);
-                    ok = origin > 0;
-                    if (ok)
-                        output.Add(new FluidCommand(FluidCommandKind.ClearOrigin, origin, default, 0f, 0f, 0, 0));
-                    break;
-                }
+            {
+                int origin = ledger.FindOrigin(user, request.Number);
+                ok = origin > 0;
+                if (ok)
+                    output.Add(new FluidCommand(FluidCommandKind.ClearOrigin, origin, default, 0f, 0f, 0, 0));
+                break;
+            }
             case FluidRequestKind.ClearMine:
                 ok = true;
                 foreach (int origin in OriginsOf(ledger, user))

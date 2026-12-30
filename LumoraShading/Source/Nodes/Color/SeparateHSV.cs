@@ -11,5 +11,5 @@ public sealed class SeparateHSV : ShaderNode
 {
     [Glsl("{hue} = lm_rgb_to_hsv({color}.rgb).x; {saturation} = lm_rgb_to_hsv({color}.rgb).y; {value} = lm_rgb_to_hsv({color}.rgb).z;", Needs = new[] { "lm_rgb_to_hsv" })]
     [return: Port("hue")]
-    public static float Run([GlslDefault("vec4(1.0)")][Port("color")] color source, out float saturation, out float value) => throw GpuOnly;
+    public static float Run([GlslDefault("vec4(1.0)")] [Port("color")] color source, out float saturation, out float value) => throw GpuOnly;
 }

@@ -36,7 +36,7 @@ public sealed class ControllerHandVisual : Component
     private readonly struct JointEntry
     {
         public readonly BodyNode Node;
-        public readonly Slot VisualSlot;
+        public readonly Slot     VisualSlot;
         public JointEntry(BodyNode node, Slot slot) { Node = node; VisualSlot = slot; }
     }
 
@@ -49,11 +49,11 @@ public sealed class ControllerHandVisual : Component
 
     // PRIVATE STATE
 
-    private Slot _handSkeletonRoot = null!;
+    private Slot         _handSkeletonRoot = null!;
     private LitMaterial _handMaterial = null!;
     private HandSkeletonMesh _skeletonMesh = null!;
     private List<JointEntry> _joints = null!;
-    private List<BoneEntry> _bones = null!;
+    private List<BoneEntry>  _bones = null!;
     private Dictionary<BodyNode, float3> _restPoseLocalPositions = null!;
 
     // per-frame pose for the mesh, skeleton root local space, sized once
@@ -99,17 +99,17 @@ public sealed class ControllerHandVisual : Component
     public override void OnInit()
     {
         base.OnInit();
-        HandSide.Value = Chirality.Right;
+        HandSide.Value    = Chirality.Right;
         JointRadius.Value = 0.0105f;
-        BoneRadius.Value = 0.0065f;
-        HandScale.Value = 1.12f;
+        BoneRadius.Value  = 0.0065f;
+        HandScale.Value   = 1.12f;
     }
 
     public override void OnStart()
     {
         base.OnStart();
         _joints = new List<JointEntry>();
-        _bones = new List<BoneEntry>();
+        _bones  = new List<BoneEntry>();
         _jointIndex = new Dictionary<BodyNode, int>(32);
         _restPoseLocalPositions = BuildRestPoseLocalPositions(HandSide.Value, HandScale.Value);
         BuildHandSkeleton();
@@ -146,7 +146,7 @@ public sealed class ControllerHandVisual : Component
     {
         // child slots die with the parent, only drop the list refs
         _joints = null!;
-        _bones = null!;
+        _bones  = null!;
         _jointIndex = null!;
         _skeletonMesh = null!;
         _restPoseLocalPositions = null!;
@@ -162,22 +162,22 @@ public sealed class ControllerHandVisual : Component
         // one material shared by every joint sphere and bone cylinder
         var matSlot = _handSkeletonRoot.AddSlot("HandSkeletonMaterial");
         _handMaterial = matSlot.AttachComponent<LitMaterial>();
-        _handMaterial.BaseColor.Value = new colorHDR(0.82f, 0.82f, 0.86f, 1f);
+        _handMaterial.BaseColor.Value   = new colorHDR(0.82f, 0.82f, 0.86f, 1f);
         _handMaterial.GlowColor.Value = new colorHDR(0.06f, 0.06f, 0.10f, 1f);
-        _handMaterial.Metallic.Value = 0.25f;
-        _handMaterial.Smoothness.Value = 0.55f;
-        _handMaterial.RenderQueue.Value = 60;
+        _handMaterial.Metallic.Value      = 0.25f;
+        _handMaterial.Smoothness.Value    = 0.55f;
+        _handMaterial.RenderQueue.Value   = 60;
 
         _skeletonMesh = _handSkeletonRoot.AttachComponent<HandSkeletonMesh>();
         var renderer = _handSkeletonRoot.AttachComponent<MeshRenderer>();
-        renderer.Mesh.Target = _skeletonMesh;
+        renderer.Mesh.Target     = _skeletonMesh;
         renderer.Material.Target = _handMaterial;
         renderer.SortingOrder.Value = 60;
 
-        Chirality side = HandSide.Value;
+        Chirality side    = HandSide.Value;
         float scale = MathF.Max(HandScale.Value, 0.2f);
-        float jRadius = JointRadius.Value * scale;
-        float bRadius = BoneRadius.Value * scale;
+        float     jRadius = JointRadius.Value * scale;
+        float     bRadius = BoneRadius.Value * scale;
 
         BodyNode palmNode = side == Chirality.Left ? BodyNode.LeftPalm : BodyNode.RightPalm;
 

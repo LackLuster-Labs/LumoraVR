@@ -28,7 +28,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
     public string VRSystemName => ReadSystemInfo(_xrInterface, "OpenXRSystemName") is { Length: > 0 } name ? name : _xrInterface?.GetName() ?? "None";
     public VRPlatform Platform => DetectPlatform();
     public string RuntimeName => GetRuntimeName();
-    public string LeftInteractionProfile => GetTrackerInteractionProfile(LeftHandTrackerName);
+    public string LeftInteractionProfile  => GetTrackerInteractionProfile(LeftHandTrackerName);
     public string RightInteractionProfile => GetTrackerInteractionProfile(RightHandTrackerName);
 
     private XRInterface _xrInterface = null!;
@@ -527,17 +527,17 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         if (!OS.HasFeature("android")) return VRPlatform.DesktopOpenXR;
 
         var runtime = GetRuntimeName().ToLowerInvariant();
-        if (runtime.Contains("oculus") || runtime.Contains("meta")) return VRPlatform.MetaQuestStandalone;
-        if (runtime.Contains("pico") || runtime.Contains("bytedance")) return VRPlatform.PicoStandalone;
-        if (runtime.Contains("vive") || runtime.Contains("htc")
-                                       || runtime.Contains("focus")) return VRPlatform.ViveFocusStandalone;
+        if (runtime.Contains("oculus") || runtime.Contains("meta"))     return VRPlatform.MetaQuestStandalone;
+        if (runtime.Contains("pico")   || runtime.Contains("bytedance")) return VRPlatform.PicoStandalone;
+        if (runtime.Contains("vive")   || runtime.Contains("htc")
+                                       || runtime.Contains("focus"))    return VRPlatform.ViveFocusStandalone;
 
         // fall back to sniffing interaction profiles if the runtime name gave nothing,
         // some early standalone runtimes report generic strings until the first controller binds
         var profiles = (LeftInteractionProfile + "|" + RightInteractionProfile).ToLowerInvariant();
-        if (profiles.Contains("oculus")) return VRPlatform.MetaQuestStandalone;
+        if (profiles.Contains("oculus"))                                return VRPlatform.MetaQuestStandalone;
         if (profiles.Contains("bytedance") || profiles.Contains("pico")) return VRPlatform.PicoStandalone;
-        if (profiles.Contains("htc") || profiles.Contains("focus3")) return VRPlatform.ViveFocusStandalone;
+        if (profiles.Contains("htc")       || profiles.Contains("focus3")) return VRPlatform.ViveFocusStandalone;
 
         return VRPlatform.DesktopOpenXR;
     }

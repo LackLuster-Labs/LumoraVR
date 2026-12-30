@@ -233,44 +233,44 @@ public sealed class WorldPhysics
         switch (trigger)
         {
             case BoxCollider box:
-                {
-                    var edge = box.Size.Value;
-                    return OverlapPeople(slot.LocalPointToGlobal(box.Offset.Value), new float3(edge.x * scale.x, edge.y * scale.y, edge.z * scale.z),
-                        slot.GlobalRotation, results);
-                }
+            {
+                var edge = box.Size.Value;
+                return OverlapPeople(slot.LocalPointToGlobal(box.Offset.Value), new float3(edge.x * scale.x, edge.y * scale.y, edge.z * scale.z),
+                    slot.GlobalRotation, results);
+            }
             case SphereCollider sphere:
                 return OverlapPeople(slot.LocalPointToGlobal(sphere.Offset.Value), sphere.Radius.Value * MathF.Max(size.x, MathF.Max(size.y, size.z)), results);
             case CapsuleCollider capsule:
+            {
+                float radius = MathF.Abs(capsule.Radius.Value) * MathF.Max(size.x, size.z);
+                float half = MathF.Max(MathF.Abs(capsule.Height.Value) * size.y * 0.5f - radius, 0f);
+                var middle = slot.LocalPointToGlobal(capsule.Offset.Value);
+                var axis = (slot.GlobalRotation * float3.Up).Normalized;
+                var a = middle - axis * half;
+                var b = middle + axis * half;
+                _world.GetAllUsers(_people);
+                foreach (var user in _people)
                 {
-                    float radius = MathF.Abs(capsule.Radius.Value) * MathF.Max(size.x, size.z);
-                    float half = MathF.Max(MathF.Abs(capsule.Height.Value) * size.y * 0.5f - radius, 0f);
-                    var middle = slot.LocalPointToGlobal(capsule.Offset.Value);
-                    var axis = (slot.GlobalRotation * float3.Up).Normalized;
-                    var a = middle - axis * half;
-                    var b = middle + axis * half;
-                    _world.GetAllUsers(_people);
-                    foreach (var user in _people)
-                    {
-                        if (TryGetBody(user, out var bottom, out var top, out float body) && SegmentSegmentDistance(a, b, bottom, top) <= radius + body)
-                            results.Add(user);
-                    }
-                    return results.Count;
+                    if (TryGetBody(user, out var bottom, out var top, out float body) && SegmentSegmentDistance(a, b, bottom, top) <= radius + body)
+                        results.Add(user);
                 }
+                return results.Count;
+            }
             case CylinderCollider cylinder:
+            {
+                float radius = MathF.Abs(cylinder.Radius.Value) * MathF.Max(size.x, size.z);
+                float half = MathF.Abs(cylinder.Height.Value) * size.y * 0.5f;
+                var middle = slot.LocalPointToGlobal(cylinder.Offset.Value);
+                var axis = (slot.GlobalRotation * float3.Up).Normalized;
+                _world.GetAllUsers(_people);
+                foreach (var user in _people)
                 {
-                    float radius = MathF.Abs(cylinder.Radius.Value) * MathF.Max(size.x, size.z);
-                    float half = MathF.Abs(cylinder.Height.Value) * size.y * 0.5f;
-                    var middle = slot.LocalPointToGlobal(cylinder.Offset.Value);
-                    var axis = (slot.GlobalRotation * float3.Up).Normalized;
-                    _world.GetAllUsers(_people);
-                    foreach (var user in _people)
-                    {
-                        if (TryGetBody(user, out var bottom, out var top, out float body)
-                            && SegmentConvexDistance(bottom, top, p => PointCylinderDistance(p, middle, axis, half, radius)) <= body)
-                            results.Add(user);
-                    }
-                    return results.Count;
+                    if (TryGetBody(user, out var bottom, out var top, out float body)
+                        && SegmentConvexDistance(bottom, top, p => PointCylinderDistance(p, middle, axis, half, radius)) <= body)
+                        results.Add(user);
                 }
+                return results.Count;
+            }
         }
         var shapes = _world.Hook as IPhysicsShapeQueryHook;
         if (shapes != null)

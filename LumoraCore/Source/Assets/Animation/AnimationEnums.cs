@@ -71,27 +71,27 @@ public static class KeyframeInterpolationExtensions
             case KeyframeInterpolation.EaseIn:
                 return u * u * u;
             case KeyframeInterpolation.EaseOut:
-                {
-                    float v = 1f - u;
-                    return 1f - v * v * v;
-                }
+            {
+                float v = 1f - u;
+                return 1f - v * v * v;
+            }
             case KeyframeInterpolation.EaseInOut:
                 return u < 0.5f ? 4f * u * u * u : 1f - 4f * (1f - u) * (1f - u) * (1f - u);
             case KeyframeInterpolation.Anticipate:
                 return u * u * ((back + 1f) * u - back);
             case KeyframeInterpolation.Overshoot:
-                {
-                    float v = u - 1f;
-                    return 1f + v * v * ((back + 1f) * v + back);
-                }
+            {
+                float v = u - 1f;
+                return 1f + v * v * ((back + 1f) * v + back);
+            }
             case KeyframeInterpolation.AnticipateOvershoot:
-                {
-                    float v = u * 2f;
-                    if (v < 1f)
-                        return 0.5f * (v * v * ((backInOut + 1f) * v - backInOut));
-                    v -= 2f;
-                    return 0.5f * (v * v * ((backInOut + 1f) * v + backInOut) + 2f);
-                }
+            {
+                float v = u * 2f;
+                if (v < 1f)
+                    return 0.5f * (v * v * ((backInOut + 1f) * v - backInOut));
+                v -= 2f;
+                return 0.5f * (v * v * ((backInOut + 1f) * v + backInOut) + 2f);
+            }
             default:
                 return u;
         }

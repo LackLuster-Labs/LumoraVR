@@ -204,87 +204,87 @@ internal sealed class LoomLowerer
         switch (site.Syntax)
         {
             case LoomDeclarationItem declaration:
+            {
+                var type = declaration.Kind switch
                 {
-                    var type = declaration.Kind switch
-                    {
-                        LoomDeclarationKind.Stored => "StoredValue",
-                        LoomDeclarationKind.Local => "LocalValue",
-                        _ => "Constant",
-                    };
-                    var made = New(declaration, type, declaration.Type);
-                    made.Name = declaration.Alias;
-                    _symbols[declaration.Alias ?? declaration.Name!].Node = made;
-                    break;
-                }
+                    LoomDeclarationKind.Stored => "StoredValue",
+                    LoomDeclarationKind.Local => "LocalValue",
+                    _ => "Constant",
+                };
+                var made = New(declaration, type, declaration.Type);
+                made.Name = declaration.Alias;
+                _symbols[declaration.Alias ?? declaration.Name!].Node = made;
+                break;
+            }
             case LoomFunctionItem function:
-                {
-                    var made = New(function, "Function", SignatureOf(function));
-                    made.Name = function.Alias;
-                    _symbols[function.Alias ?? function.Name!].Node = made;
-                    break;
-                }
+            {
+                var made = New(function, "Function", SignatureOf(function));
+                made.Name = function.Alias;
+                _symbols[function.Alias ?? function.Name!].Node = made;
+                break;
+            }
             case LoomRawItem raw:
-                {
-                    var made = New(raw, raw.Type, raw.Signature);
-                    made.Raw = true;
-                    made.Version = raw.Version ?? 1;
-                    break;
-                }
+            {
+                var made = New(raw, raw.Type, raw.Signature);
+                made.Raw = true;
+                made.Version = raw.Version ?? 1;
+                break;
+            }
             case LoomCall call:
+            {
+                var function = FunctionNamed(call.Name);
+                if (function != null)
                 {
-                    var function = FunctionNamed(call.Name);
-                    if (function != null)
-                    {
-                        if (call.Signature != null)
-                            throw Fail(call, $"'{call.Name}' is a Function here, its ports come from its declaration");
-                        New(call, site.Statement ? "CallFunction" : "EvaluateFunction", function.FunctionSignature);
-                    }
-                    else
-                    {
-                        var type = call.Name == "display" ? "Display" : call.Name;
-                        if (!NodePort.IsValidName(type))
-                            throw Fail(call, $"'{call.Name}' is not a node type");
-                        New(call, type, call.Signature);
-                    }
-                    break;
+                    if (call.Signature != null)
+                        throw Fail(call, $"'{call.Name}' is a Function here, its ports come from its declaration");
+                    New(call, site.Statement ? "CallFunction" : "EvaluateFunction", function.FunctionSignature);
                 }
+                else
+                {
+                    var type = call.Name == "display" ? "Display" : call.Name;
+                    if (!NodePort.IsValidName(type))
+                        throw Fail(call, $"'{call.Name}' is not a node type");
+                    New(call, type, call.Signature);
+                }
+                break;
+            }
             case LoomNodeStatement node:
-                {
-                    var type = LoomShape.KeywordClass(node.Keyword!)!;
-                    var signature = node.Call?.Signature;
-                    if (signature == null && node.Keyword is "sequence" or "waiting")
-                        signature = LoomShape.StepsSignature(_registry, type, node.Steps.Count);
-                    New(node, type, signature);
-                    break;
-                }
+            {
+                var type = LoomShape.KeywordClass(node.Keyword!)!;
+                var signature = node.Call?.Signature;
+                if (signature == null && node.Keyword is "sequence" or "waiting")
+                    signature = LoomShape.StepsSignature(_registry, type, node.Steps.Count);
+                New(node, type, signature);
+                break;
+            }
             case LoomAssignStatement assign:
+            {
+                var symbol = Lookup(assign.Name, assign);
+                if (symbol.Variable is not { Kind: LoomDeclarationKind.Stored or LoomDeclarationKind.Local } variable)
+                    throw Fail(assign, $"'{assign.Name}' is not a stored or local value");
+                var type = assign.Kind switch
                 {
-                    var symbol = Lookup(assign.Name, assign);
-                    if (symbol.Variable is not { Kind: LoomDeclarationKind.Stored or LoomDeclarationKind.Local } variable)
-                        throw Fail(assign, $"'{assign.Name}' is not a stored or local value");
-                    var type = assign.Kind switch
-                    {
-                        LoomAssignKind.Write => "WriteValue",
-                        LoomAssignKind.Add or LoomAssignKind.Increment => "IncrementValue",
-                        _ => "DecrementValue",
-                    };
-                    New(assign, type, variable.Type);
-                    break;
-                }
+                    LoomAssignKind.Write => "WriteValue",
+                    LoomAssignKind.Add or LoomAssignKind.Increment => "IncrementValue",
+                    _ => "DecrementValue",
+                };
+                New(assign, type, variable.Type);
+                break;
+            }
             case LoomReturnStatement back:
-                {
-                    if (site.Function == null)
-                        throw Fail(back, "return stands inside a func");
-                    New(back, "Return", SignatureOf(site.Function));
-                    break;
-                }
+            {
+                if (site.Function == null)
+                    throw Fail(back, "return stands inside a func");
+                New(back, "Return", SignatureOf(site.Function));
+                break;
+            }
             case LoomOperator op:
-                {
-                    var made = New(op, LoomOperator.ClassOf(op.Op, op.IsUnary) ?? throw Fail(op, $"'{op.Op}' is not an operator"), null);
-                    _operators.Add(op);
-                    _untyped.Add(made);
-                    break;
-                }
+            {
+                var made = New(op, LoomOperator.ClassOf(op.Op, op.IsUnary) ?? throw Fail(op, $"'{op.Op}' is not an operator"), null);
+                _operators.Add(op);
+                _untyped.Add(made);
+                break;
+            }
         }
     }
 
@@ -372,24 +372,24 @@ internal sealed class LoomLowerer
                     _ => null,
                 };
             case LoomNameExpression { IsNodeId: false } name:
-                {
-                    var symbol = Lookup(name.Name, name);
-                    if (symbol.Binding >= 0)
-                        return _bindings[symbol.Binding].Type;
-                    return symbol.Node == null ? null : OutputType(symbol.Node, null, out waiting);
-                }
+            {
+                var symbol = Lookup(name.Name, name);
+                if (symbol.Binding >= 0)
+                    return _bindings[symbol.Binding].Type;
+                return symbol.Node == null ? null : OutputType(symbol.Node, null, out waiting);
+            }
             case LoomMemberExpression member:
+            {
+                Made? node = member.Target switch
                 {
-                    Made? node = member.Target switch
-                    {
-                        LoomCall call => _of[call],
-                        LoomOperator inner => _of[inner],
-                        LoomNameExpression { IsNodeId: true } id => _byId.GetValueOrDefault(id.Name),
-                        LoomNameExpression name => Lookup(name.Name, name).Node,
-                        _ => null,
-                    };
-                    return node == null ? null : OutputType(node, member.Port, out waiting);
-                }
+                    LoomCall call => _of[call],
+                    LoomOperator inner => _of[inner],
+                    LoomNameExpression { IsNodeId: true } id => _byId.GetValueOrDefault(id.Name),
+                    LoomNameExpression name => Lookup(name.Name, name).Node,
+                    _ => null,
+                };
+                return node == null ? null : OutputType(node, member.Port, out waiting);
+            }
             case LoomCall call:
                 return OutputType(_of[call], null, out waiting);
             case LoomOperator inner:
@@ -618,63 +618,63 @@ internal sealed class LoomLowerer
         switch (item)
         {
             case LoomDeclarationItem declaration:
+            {
+                var made = _of[declaration];
+                if (declaration.Name != null)
+                    made.Values["name"] = GraphValue.Of(declaration.Name);
+                if (declaration.Initial != null)
                 {
-                    var made = _of[declaration];
-                    if (declaration.Name != null)
-                        made.Values["name"] = GraphValue.Of(declaration.Name);
-                    if (declaration.Initial != null)
-                    {
-                        var value = ValueOf(declaration.Initial) ?? throw Fail(declaration.Initial, "a declaration starts from a value, not a wire");
-                        made.Values[declaration.Kind == LoomDeclarationKind.Const ? "value" : "initial"] = value;
-                    }
-                    break;
+                    var value = ValueOf(declaration.Initial) ?? throw Fail(declaration.Initial, "a declaration starts from a value, not a wire");
+                    made.Values[declaration.Kind == LoomDeclarationKind.Const ? "value" : "initial"] = value;
                 }
+                break;
+            }
             case LoomLetItem let:
                 NodeOf(let.Value);
                 break;
             case LoomEventItem on:
-                {
-                    var made = Arguments(on.Call);
-                    var shape = ShapeOf(made) ?? throw Fail(on.Call, $"'{made.Type}' is not an event this build knows; write it as a node");
-                    if (shape.Exits.Count == 0)
-                        throw Fail(on.Call, $"{made.Type} starts no flow");
-                    Run(on.Body, new List<End> { new(made, null, shape.Exits[0]) }, headless: false, null);
-                    break;
-                }
+            {
+                var made = Arguments(on.Call);
+                var shape = ShapeOf(made) ?? throw Fail(on.Call, $"'{made.Type}' is not an event this build knows; write it as a node");
+                if (shape.Exits.Count == 0)
+                    throw Fail(on.Call, $"{made.Type} starts no flow");
+                Run(on.Body, new List<End> { new(made, null, shape.Exits[0]) }, headless: false, null);
+                break;
+            }
             case LoomFunctionItem function:
-                {
-                    var made = _of[function];
-                    if (function.Name != null)
-                        made.Values["name"] = GraphValue.Of(function.Name);
-                    var shape = ShapeOf(made) ?? throw Fail(function, "this Function's ports do not read on this build");
-                    Run(function.Body, new List<End> { new(made, null, shape.Exits.Count > 0 ? shape.Exits[0] : "next") }, headless: false, function);
-                    break;
-                }
+            {
+                var made = _of[function];
+                if (function.Name != null)
+                    made.Values["name"] = GraphValue.Of(function.Name);
+                var shape = ShapeOf(made) ?? throw Fail(function, "this Function's ports do not read on this build");
+                Run(function.Body, new List<End> { new(made, null, shape.Exits.Count > 0 ? shape.Exits[0] : "next") }, headless: false, function);
+                break;
+            }
             case LoomChainItem chain:
                 if (chain.Body.Statements.Count == 0)
                     throw Fail(chain, "a chain holds at least one statement");
                 Run(chain.Body, new List<End>(), headless: true, null);
                 break;
             case LoomRawItem raw:
+            {
+                var made = _of[raw];
+                foreach (var argument in raw.Arguments)
                 {
-                    var made = _of[raw];
-                    foreach (var argument in raw.Arguments)
-                    {
-                        if (argument.Name == null)
-                            throw Fail(argument, "a node written out whole names every input");
-                        Argument(made, argument.Name, argument);
-                    }
-                    foreach (var exit in raw.Exits)
-                        _flow.Add(new Wire(new End(made, null, Port(exit.Exit, exit)), Target(exit.Target)));
-                    break;
+                    if (argument.Name == null)
+                        throw Fail(argument, "a node written out whole names every input");
+                    Argument(made, argument.Name, argument);
                 }
+                foreach (var exit in raw.Exits)
+                    _flow.Add(new Wire(new End(made, null, Port(exit.Exit, exit)), Target(exit.Target)));
+                break;
+            }
             case LoomWireItem wire:
-                {
-                    var from = Target(wire.From);
-                    var to = Target(wire.To);
-                    (wire.IsFlow ? _flow : _data).Add(new Wire(from, to));
-                    break;
-                }
+            {
+                var from = Target(wire.From);
+                var to = Target(wire.To);
+                (wire.IsFlow ? _flow : _data).Add(new Wire(from, to));
+                break;
+            }
             case LoomTopItem top:
                 NodeOf(top.Value);
                 break;
@@ -740,11 +740,11 @@ internal sealed class LoomLowerer
             case LoomLiteral literal:
                 return literal.ToValue();
             case LoomPointer pointer:
-                {
-                    var symbol = Lookup(pointer.Name, pointer);
-                    var node = symbol.Node ?? throw Fail(pointer, $"'{pointer.Name}' is not a node");
-                    return GraphValue.Of(node.Id);
-                }
+            {
+                var symbol = Lookup(pointer.Name, pointer);
+                var node = symbol.Node ?? throw Fail(pointer, $"'{pointer.Name}' is not a node");
+                return GraphValue.Of(node.Id);
+            }
             case LoomNameExpression { IsNodeId: false } name when Lookup(name.Name, name).Binding >= 0:
                 return GraphValue.OfBinding(_symbols[name.Name].Binding);
         }
@@ -757,15 +757,15 @@ internal sealed class LoomLowerer
         switch (expression)
         {
             case LoomCall call:
-                {
-                    var made = Arguments(call);
-                    return new End(made, null, FirstOutput(made, call));
-                }
+            {
+                var made = Arguments(call);
+                return new End(made, null, FirstOutput(made, call));
+            }
             case LoomOperator op:
-                {
-                    var made = Operator(op);
-                    return new End(made, null, FirstOutput(made, op));
-                }
+            {
+                var made = Operator(op);
+                return new End(made, null, FirstOutput(made, op));
+            }
             case LoomMemberExpression member:
                 switch (member.Target)
                 {
@@ -785,10 +785,10 @@ internal sealed class LoomLowerer
             case LoomNameExpression { IsNodeId: true } bare:
                 throw Fail(bare, $"@{bare.Name} needs the output it reads, @{bare.Name}.port");
             case LoomNameExpression name:
-                {
-                    var node = NodeOf(name.Name, name);
-                    return new End(node, null, FirstOutput(node, name));
-                }
+            {
+                var node = NodeOf(name.Name, name);
+                return new End(node, null, FirstOutput(node, name));
+            }
         }
         throw Fail(expression, "this cannot feed an input");
     }
@@ -841,36 +841,36 @@ internal sealed class LoomLowerer
                     open = Node(node, open, function);
                     break;
                 case LoomAssignStatement assign:
+                {
+                    var made = _of[assign];
+                    var variable = _symbols[assign.Name];
+                    made.Values["var"] = GraphValue.Of(variable.Node!.Id);
+                    if (assign.Value != null)
                     {
-                        var made = _of[assign];
-                        var variable = _symbols[assign.Name];
-                        made.Values["var"] = GraphValue.Of(variable.Node!.Id);
-                        if (assign.Value != null)
-                        {
-                            var port = assign.Kind == LoomAssignKind.Write ? "value" : "by";
-                            Argument(made, port, new LoomArgument { Value = assign.Value, Span = assign.Value.Span });
-                        }
-                        open = Step(made, open, statement);
-                        break;
+                        var port = assign.Kind == LoomAssignKind.Write ? "value" : "by";
+                        Argument(made, port, new LoomArgument { Value = assign.Value, Span = assign.Value.Span });
                     }
+                    open = Step(made, open, statement);
+                    break;
+                }
                 case LoomGotoStatement jump:
-                    {
-                        var to = Target(jump.Target);
-                        foreach (var end in open)
-                            _flow.Add(new Wire(end, to));
-                        open = new List<End>();
-                        break;
-                    }
+                {
+                    var to = Target(jump.Target);
+                    foreach (var end in open)
+                        _flow.Add(new Wire(end, to));
+                    open = new List<End>();
+                    break;
+                }
                 case LoomReturnStatement back:
-                    {
-                        var made = _of[back];
-                        var symbol = _symbols[function!.Alias ?? function.Name!];
-                        made.Values["fn"] = GraphValue.Of(symbol.Node!.Id);
-                        Arguments(made, back.Arguments, back);
-                        Enter(made, open, back);
-                        open = new List<End>();
-                        break;
-                    }
+                {
+                    var made = _of[back];
+                    var symbol = _symbols[function!.Alias ?? function.Name!];
+                    made.Values["fn"] = GraphValue.Of(symbol.Node!.Id);
+                    Arguments(made, back.Arguments, back);
+                    Enter(made, open, back);
+                    open = new List<End>();
+                    break;
+                }
             }
         }
         return open;
@@ -919,14 +919,14 @@ internal sealed class LoomLowerer
         switch (node.Keyword)
         {
             case "if":
-                {
-                    var ends = Run(node.Main!, new List<End> { new(keyed, null, "true") }, headless: false, function);
-                    var others = node.Else != null
-                        ? Run(node.Else, new List<End> { new(keyed, null, "false") }, headless: false, function)
-                        : new List<End> { new(keyed, null, "false") };
-                    ends.AddRange(others);
-                    return ends;
-                }
+            {
+                var ends = Run(node.Main!, new List<End> { new(keyed, null, "true") }, headless: false, function);
+                var others = node.Else != null
+                    ? Run(node.Else, new List<End> { new(keyed, null, "false") }, headless: false, function)
+                    : new List<End> { new(keyed, null, "false") };
+                ends.AddRange(others);
+                return ends;
+            }
             case "sequence":
             case "waiting":
                 if (node.Steps.Count != form.Exits.Count)

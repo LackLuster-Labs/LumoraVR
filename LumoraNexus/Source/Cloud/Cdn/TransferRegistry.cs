@@ -40,23 +40,23 @@ public static class TransferRegistry
         {
             case TransferState.Queued:
             case TransferState.Active:
-                {
-                    var entry = _active.GetOrAdd(key, _ => new Entry { Hash = state.Hash, IsUpload = upload });
-                    if (state.TotalBytes > 0)
-                        entry.TotalBytes = state.TotalBytes;
-                    if (state.TransferredBytes > entry.TransferredBytes)
-                        entry.TransferredBytes = state.TransferredBytes;
-                    break;
-                }
+            {
+                var entry = _active.GetOrAdd(key, _ => new Entry { Hash = state.Hash, IsUpload = upload });
+                if (state.TotalBytes > 0)
+                    entry.TotalBytes = state.TotalBytes;
+                if (state.TransferredBytes > entry.TransferredBytes)
+                    entry.TransferredBytes = state.TransferredBytes;
+                break;
+            }
             default:
+            {
+                if (_active.TryRemove(key, out _) && state.State == TransferState.Completed)
                 {
-                    if (_active.TryRemove(key, out _) && state.State == TransferState.Completed)
-                    {
-                        if (upload) System.Threading.Interlocked.Increment(ref _completedUploads);
-                        else System.Threading.Interlocked.Increment(ref _completedDownloads);
-                    }
-                    break;
+                    if (upload) System.Threading.Interlocked.Increment(ref _completedUploads);
+                    else System.Threading.Interlocked.Increment(ref _completedDownloads);
                 }
+                break;
+            }
         }
     }
 

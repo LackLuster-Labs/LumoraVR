@@ -10,11 +10,11 @@ namespace Lumora.Script;
 [Node("Math/Vectors/Distance", Description = "Returns the distance between two points.")]
 public sealed class Distance : ValueNode
 {
-    [WasmBody(nameof(Two))][return: Port("distance")] public static float Run(float2 a, float2 b) => float2.Distance(a, b);
-    [WasmBody(nameof(Three))][return: Port("distance")] public static float Run(float3 a, float3 b) => float3.Distance(a, b);
-    [WasmBody(nameof(Four))][return: Port("distance")] public static float Run(float4 a, float4 b) => float4.Distance(a, b);
-    [WasmBody(nameof(Single))][return: Port("distance")] public static float Run(float a, float b) => MathF.Abs(a - b);
-    [WasmBody(nameof(Double))][return: Port("distance")] public static double Run(double a, double b) => Math.Abs(a - b);
+    [WasmBody(nameof(Two))] [return: Port("distance")] public static float Run(float2 a, float2 b) => float2.Distance(a, b);
+    [WasmBody(nameof(Three))] [return: Port("distance")] public static float Run(float3 a, float3 b) => float3.Distance(a, b);
+    [WasmBody(nameof(Four))] [return: Port("distance")] public static float Run(float4 a, float4 b) => float4.Distance(a, b);
+    [WasmBody(nameof(Single))] [return: Port("distance")] public static float Run(float a, float b) => MathF.Abs(a - b);
+    [WasmBody(nameof(Double))] [return: Port("distance")] public static double Run(double a, double b) => Math.Abs(a - b);
 
     // per-lane difference, then root of the squares summed in lane order, same as Length
     private static void Lanes(WasmBodyWriter w, int lanes)

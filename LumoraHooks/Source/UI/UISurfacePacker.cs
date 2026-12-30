@@ -418,71 +418,71 @@ internal sealed class UISurfacePacker : IChunkMeshBuilder
     {
         var sample = Sample();
         foreach (bool normals in new[] { false, true })
-            foreach (bool colors in new[] { true, false })
-                foreach (int uvs in new[] { 0, 1, 2 })
+        foreach (bool colors in new[] { true, false })
+        foreach (int uvs in new[] { 0, 1, 2 })
+        {
+            var mesh = SampleMesh(sample, colors, uvs, normals);
+            var order = new List<PhosTriangleSubmesh>();
+            foreach (var submesh in mesh.Submeshes)
+                order.Add((PhosTriangleSubmesh)submesh);
+
+            using var reference = Reference(mesh, order);
+            using var godotSurfaces = reference.Get(_surfacesName!).AsGodotArray();
+            if (godotSurfaces.Count != order.Count)
+            {
+                why = $"sample made {godotSurfaces.Count} surfaces, wanted {order.Count}";
+                return false;
+            }
+
+            using (var first = godotSurfaces[0].AsGodotDictionary())
+            {
+                long format = first["format"].AsInt64();
+                long extra = format & ~ChannelMask;
+                if (colors && uvs == 0 && !normals)
+                    _formatExtra = extra;
+                else if (extra != _formatExtra)
                 {
-                    var mesh = SampleMesh(sample, colors, uvs, normals);
-                    var order = new List<PhosTriangleSubmesh>();
-                    foreach (var submesh in mesh.Submeshes)
-                        order.Add((PhosTriangleSubmesh)submesh);
-
-                    using var reference = Reference(mesh, order);
-                    using var godotSurfaces = reference.Get(_surfacesName!).AsGodotArray();
-                    if (godotSurfaces.Count != order.Count)
-                    {
-                        why = $"sample made {godotSurfaces.Count} surfaces, wanted {order.Count}";
-                        return false;
-                    }
-
-                    using (var first = godotSurfaces[0].AsGodotDictionary())
-                    {
-                        long format = first["format"].AsInt64();
-                        long extra = format & ~ChannelMask;
-                        if (colors && uvs == 0 && !normals)
-                            _formatExtra = extra;
-                        else if (extra != _formatExtra)
-                        {
-                            why = $"format bits {extra:X} for one channel set, {_formatExtra:X} for another";
-                            return false;
-                        }
-                        _writesUVScale = first.ContainsKey("uv_scale");
-                        if (_writesUVScale)
-                            _uvScale = first["uv_scale"].AsVector4();
-                    }
-
-                    var scratch = new Scratch();
-                    scratch.Subset.Reset(mesh.VertexCount);
-                    for (int i = 0; i < order.Count; i++)
-                    {
-                        using var ours = Pack(mesh, order[i], scratch);
-                        using var theirs = godotSurfaces[i].AsGodotDictionary();
-                        if (ours == null)
-                        {
-                            why = $"sample surface {i} not packed";
-                            return false;
-                        }
-                        if (!Same(ours, theirs, out why))
-                        {
-                            why = $"normals {normals} colors {colors} uvs {uvs} surface {i}: {why}";
-                            return false;
-                        }
-                    }
-
-                    // and the one-call path takes the result whole
-                    var built = Build(mesh, order) as ArrayMesh;
-                    if (built == null)
-                    {
-                        why = $"normals {normals} colors {colors} uvs {uvs}: the packed sample made no mesh";
-                        return false;
-                    }
-                    int got = built.GetSurfaceCount();
-                    built.Dispose();
-                    if (got != order.Count)
-                    {
-                        why = $"packed sample made {got} surfaces";
-                        return false;
-                    }
+                    why = $"format bits {extra:X} for one channel set, {_formatExtra:X} for another";
+                    return false;
                 }
+                _writesUVScale = first.ContainsKey("uv_scale");
+                if (_writesUVScale)
+                    _uvScale = first["uv_scale"].AsVector4();
+            }
+
+            var scratch = new Scratch();
+            scratch.Subset.Reset(mesh.VertexCount);
+            for (int i = 0; i < order.Count; i++)
+            {
+                using var ours = Pack(mesh, order[i], scratch);
+                using var theirs = godotSurfaces[i].AsGodotDictionary();
+                if (ours == null)
+                {
+                    why = $"sample surface {i} not packed";
+                    return false;
+                }
+                if (!Same(ours, theirs, out why))
+                {
+                    why = $"normals {normals} colors {colors} uvs {uvs} surface {i}: {why}";
+                    return false;
+                }
+            }
+
+            // and the one-call path takes the result whole
+            var built = Build(mesh, order) as ArrayMesh;
+            if (built == null)
+            {
+                why = $"normals {normals} colors {colors} uvs {uvs}: the packed sample made no mesh";
+                return false;
+            }
+            int got = built.GetSurfaceCount();
+            built.Dispose();
+            if (got != order.Count)
+            {
+                why = $"packed sample made {got} surfaces";
+                return false;
+            }
+        }
         why = "";
         return true;
     }

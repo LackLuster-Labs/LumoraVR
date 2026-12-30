@@ -533,18 +533,18 @@ internal static partial class PackageNodeTable
                 chosen[node.Id] = entry;
                 return ActsOnlyOnCharacters(index, contact, node.Ref("OnTriggered"), chosen, depth + 1);
             case "ImpulseMultiplexer":
+            {
+                var targets = node.Refs("Impulses");
+                if (index.TryNode(node.Ref("Index"), out var from, out string output) && output == "Index"
+                    && chosen.TryGetValue(from.Id, out int picked))
+                    return picked < 0 || picked >= targets.Count || ActsOnlyOnCharacters(index, contact, targets[picked], chosen, depth + 1);
+                foreach (var target in targets)
                 {
-                    var targets = node.Refs("Impulses");
-                    if (index.TryNode(node.Ref("Index"), out var from, out string output) && output == "Index"
-                        && chosen.TryGetValue(from.Id, out int picked))
-                        return picked < 0 || picked >= targets.Count || ActsOnlyOnCharacters(index, contact, targets[picked], chosen, depth + 1);
-                    foreach (var target in targets)
-                    {
-                        if (!ActsOnlyOnCharacters(index, contact, target, chosen, depth + 1))
-                            return false;
-                    }
-                    return true;
+                    if (!ActsOnlyOnCharacters(index, contact, target, chosen, depth + 1))
+                        return false;
                 }
+                return true;
+            }
             case "Sequence":
                 foreach (var target in node.Refs("Calls"))
                 {

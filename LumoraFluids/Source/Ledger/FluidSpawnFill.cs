@@ -25,18 +25,18 @@ public static class FluidSpawnFill
                 return Math.Abs(p.x) <= hx && Math.Abs(p.y) <= hy && Math.Abs(p.z) <= hz;
             case FluidShape.Disc:
             case FluidShape.Cylinder:
-                {
-                    float u = p.x / hx;
-                    float w = p.z / hz;
-                    return u * u + w * w <= 1f && Math.Abs(p.y) <= hy;
-                }
+            {
+                float u = p.x / hx;
+                float w = p.z / hz;
+                return u * u + w * w <= 1f && Math.Abs(p.y) <= hy;
+            }
             case FluidShape.Sphere:
-                {
-                    float u = p.x / hx;
-                    float v = p.y / hy;
-                    float w = p.z / hz;
-                    return u * u + v * v + w * w <= 1f;
-                }
+            {
+                float u = p.x / hx;
+                float v = p.y / hy;
+                float w = p.z / hz;
+                return u * u + v * v + w * w <= 1f;
+            }
             default:
                 return false;
         }
@@ -84,24 +84,24 @@ public static class FluidSpawnFill
         double total = 0;
         float step = cellSize / Samples;
         for (int ix = x0; ix <= x1; ix++)
-            for (int iy = y0; iy <= y1; iy++)
-                for (int iz = z0; iz <= z1; iz++)
-                {
-                    int inside = 0;
-                    for (int a = 0; a < Samples; a++)
-                        for (int b = 0; b < Samples; b++)
-                            for (int c = 0; c < Samples; c++)
-                            {
-                                var p = new float3(ix * cellSize + (a + 0.5f) * step, iy * cellSize + (b + 0.5f) * step, iz * cellSize + (c + 0.5f) * step);
-                                if (Inside(shape, size, from.GlobalPointToLocal(to.LocalPointToGlobal(p))))
-                                    inside++;
-                            }
-                    if (inside == 0)
-                        continue;
-                    float fraction = inside / (float)(Samples * Samples * Samples);
-                    fractions.Add((ix, iy, iz, fraction));
-                    total += fraction * cellLitres;
-                }
+        for (int iy = y0; iy <= y1; iy++)
+        for (int iz = z0; iz <= z1; iz++)
+        {
+            int inside = 0;
+            for (int a = 0; a < Samples; a++)
+            for (int b = 0; b < Samples; b++)
+            for (int c = 0; c < Samples; c++)
+            {
+                var p = new float3(ix * cellSize + (a + 0.5f) * step, iy * cellSize + (b + 0.5f) * step, iz * cellSize + (c + 0.5f) * step);
+                if (Inside(shape, size, from.GlobalPointToLocal(to.LocalPointToGlobal(p))))
+                    inside++;
+            }
+            if (inside == 0)
+                continue;
+            float fraction = inside / (float)(Samples * Samples * Samples);
+            fractions.Add((ix, iy, iz, fraction));
+            total += fraction * cellLitres;
+        }
 
         double want = volume.Litres.Value;
         double scale = want > 0 && total > want ? want / total : 1.0;

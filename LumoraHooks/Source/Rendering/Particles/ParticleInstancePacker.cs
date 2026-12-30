@@ -293,51 +293,51 @@ public sealed class ParticleInstancePacker
                         ParticleQuadMath.Roll(in source.Rotations[i], out rollCos, out rollSin);
                     break;
                 case Mode.Velocity:
+                {
+                    var velocity = hasVelocities ? source.Velocities[i] * unscale : float3.Zero;
+                    float speed = velocity.Length;
+                    float length = sy * lengthScale;
+                    c0 = new float3(sx, 0f, 0f);
+                    if (speed > 1e-5f)
                     {
-                        var velocity = hasVelocities ? source.Velocities[i] * unscale : float3.Zero;
-                        float speed = velocity.Length;
-                        float length = sy * lengthScale;
-                        c0 = new float3(sx, 0f, 0f);
-                        if (speed > 1e-5f)
-                        {
-                            var direction = velocity / speed;
-                            length += speed * speedStretch;
-                            origin = p + direction * ((sy - length) * 0.5f);
-                            c1 = direction * length;
-                        }
-                        else
-                        {
-                            c1 = new float3(0f, length, 0f);
-                            noDirection = 1f;
-                        }
-                        c2 = new float3(0f, 0f, MathF.Max(sx, length));
-                        break;
+                        var direction = velocity / speed;
+                        length += speed * speedStretch;
+                        origin = p + direction * ((sy - length) * 0.5f);
+                        c1 = direction * length;
                     }
+                    else
+                    {
+                        c1 = new float3(0f, length, 0f);
+                        noDirection = 1f;
+                    }
+                    c2 = new float3(0f, 0f, MathF.Max(sx, length));
+                    break;
+                }
                 case Mode.Axis:
                     c0 = new float3(sx, 0f, 0f);
                     c1 = axis * sy;
                     c2 = new float3(0f, 0f, MathF.Max(sx, sy));
                     break;
                 case Mode.Flat:
-                    {
-                        float c = 1f, s = 0f;
-                        if (hasRotations)
-                            ParticleQuadMath.Roll(in source.Rotations[i], out c, out s);
-                        c0 = (planeX * c + planeY * s) * sx;
-                        c1 = (planeY * c - planeX * s) * sy;
-                        c2 = axis * MathF.Max(sx, sy);
-                        break;
-                    }
+                {
+                    float c = 1f, s = 0f;
+                    if (hasRotations)
+                        ParticleQuadMath.Roll(in source.Rotations[i], out c, out s);
+                    c0 = (planeX * c + planeY * s) * sx;
+                    c1 = (planeY * c - planeX * s) * sy;
+                    c2 = axis * MathF.Max(sx, sy);
+                    break;
+                }
                 case Mode.Rotation:
                     RotationBasis(hasRotations ? source.Rotations[i] : floatQ.Identity, sx, sy, sz, out c0, out c1, out c2);
                     break;
                 default:
-                    {
-                        var q = hasRotations ? source.Rotations[i] : floatQ.Identity;
-                        var velocity = hasVelocities ? source.Velocities[i] * unscale : float3.Zero;
-                        MeshBasis(meshAlignment, in q, sx, sy, sz, in velocity, in origin, in space, in view, worldSize, out c0, out c1, out c2);
-                        break;
-                    }
+                {
+                    var q = hasRotations ? source.Rotations[i] : floatQ.Identity;
+                    var velocity = hasVelocities ? source.Velocities[i] * unscale : float3.Zero;
+                    MeshBasis(meshAlignment, in q, sx, sy, sz, in velocity, in origin, in space, in view, worldSize, out c0, out c1, out c2);
+                    break;
+                }
             }
 
             // a mesh faced to the eye comes back already in system space at world size

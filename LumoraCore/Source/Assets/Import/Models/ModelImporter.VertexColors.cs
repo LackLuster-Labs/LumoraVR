@@ -63,30 +63,30 @@ public static partial class ModelImporter
                 return Replace(pbs, pbs.Slot.AttachComponent<LitVertexColorMaterial>());
             case ModelMaterialType.Lit:
             case ModelMaterialType.DualSided:
-                {
-                    var twoSided = pbs.Slot.AttachComponent<LitTwoSidedMaterial>();
-                    Replace(pbs, twoSided);
-                    twoSided.VertexColors.Value = VertexColorTarget.Albedo;
-                    twoSided.Culling.Value = Culling.None;
-                    return twoSided;
-                }
+            {
+                var twoSided = pbs.Slot.AttachComponent<LitTwoSidedMaterial>();
+                Replace(pbs, twoSided);
+                twoSided.VertexColors.Value = VertexColorTarget.Albedo;
+                twoSided.Culling.Value = Culling.None;
+                return twoSided;
+            }
             case ModelMaterialType.Specular:
-                {
-                    var specular = ConvertMaterial(pbs, type);
-                    var twoSided = specular.Slot.AttachComponent<LitTwoSidedMaterial>();
-                    Replace(specular, twoSided);
-                    twoSided.Workflow.Value = LitWorkflow.Specular;
-                    twoSided.VertexColors.Value = VertexColorTarget.Albedo;
-                    return twoSided;
-                }
+            {
+                var specular = ConvertMaterial(pbs, type);
+                var twoSided = specular.Slot.AttachComponent<LitTwoSidedMaterial>();
+                Replace(specular, twoSided);
+                twoSided.Workflow.Value = LitWorkflow.Specular;
+                twoSided.VertexColors.Value = VertexColorTarget.Albedo;
+                return twoSided;
+            }
             case ModelMaterialType.Toon:
             case ModelMaterialType.ToonOutline:
-                {
-                    var toon = ConvertMaterial(pbs, type);
-                    if (toon is ToonExtendedMaterial xiexe)
-                        xiexe.UseVertexColor.Value = true;
-                    return toon;
-                }
+            {
+                var toon = ConvertMaterial(pbs, type);
+                if (toon is ToonExtendedMaterial xiexe)
+                    xiexe.UseVertexColor.Value = true;
+                return toon;
+            }
             default:
                 return null;
         }

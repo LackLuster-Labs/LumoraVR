@@ -250,11 +250,11 @@ internal sealed class WasmReader
             case 0x00:
                 return new WasmSizeRange(ReadU32(), null);
             case 0x01:
-                {
-                    uint min = ReadU32();
-                    uint max = ReadU32();
-                    return new WasmSizeRange(min, max);
-                }
+            {
+                uint min = ReadU32();
+                uint max = ReadU32();
+                return new WasmSizeRange(min, max);
+            }
             default:
                 throw Malformed("integer too large");
         }

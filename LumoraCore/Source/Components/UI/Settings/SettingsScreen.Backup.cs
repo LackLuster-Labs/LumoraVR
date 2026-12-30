@@ -243,14 +243,14 @@ public sealed partial class SettingsScreen
                 LocaleText.Plain($"{group?.Label.Resolve() ?? change.GroupId}: {SettingName(change.Key, group)}"),
                 () => $"{from}  →  {to}")
             {
-            }, ++order);
+                }, ++order);
         }
         if (changes.Count > BackupPreviewRows)
         {
             PreviewRow(new ListingLabel("backup.more",
                 "Settings.Backup.More".AsLocale("And {0} more", changes.Count - BackupPreviewRows))
             {
-            }, ++order);
+                }, ++order);
         }
 
         if (changes.Count > 0)

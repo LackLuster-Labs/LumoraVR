@@ -687,23 +687,23 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         switch (_sort)
         {
             case Sort.Newest:
-                {
-                    int byTime = b.ModifiedUtc.CompareTo(a.ModifiedUtc);
-                    if (byTime != 0) return byTime;
-                    break;
-                }
+            {
+                int byTime = b.ModifiedUtc.CompareTo(a.ModifiedUtc);
+                if (byTime != 0) return byTime;
+                break;
+            }
             case Sort.Oldest:
-                {
-                    int byTime = a.ModifiedUtc.CompareTo(b.ModifiedUtc);
-                    if (byTime != 0) return byTime;
-                    break;
-                }
+            {
+                int byTime = a.ModifiedUtc.CompareTo(b.ModifiedUtc);
+                if (byTime != 0) return byTime;
+                break;
+            }
             case Sort.ByType:
-                {
-                    int byKind = TypeRank(a).CompareTo(TypeRank(b));
-                    if (byKind != 0) return byKind;
-                    break;
-                }
+            {
+                int byKind = TypeRank(a).CompareTo(TypeRank(b));
+                if (byKind != 0) return byKind;
+                break;
+            }
             case Sort.ZToA:
                 return string.Compare(b.Name, a.Name, StringComparison.OrdinalIgnoreCase);
         }

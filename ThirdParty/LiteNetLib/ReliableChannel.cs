@@ -44,7 +44,7 @@ namespace LiteNetLib
                 if (_packet == null)
                     return false;
 
-                if (_isSent)
+                if (_isSent) 
                 {
                     double resendDelay = peer.ResendDelay * TimeSpan.TicksPerMillisecond;
                     double packetHoldTime = currentTime - _timeStamp;
@@ -78,7 +78,7 @@ namespace LiteNetLib
             }
         }
 
-        private readonly NetPacket _outgoingAcks;
+        private readonly NetPacket _outgoingAcks;            
         private readonly PendingPacket[] _pendingPackets;    //for unacked packets and duplicates
         private readonly NetPacket[] _receivedPackets;       //for order
         private readonly bool[] _earlyReceived;              //for unordered
@@ -129,7 +129,7 @@ namespace LiteNetLib
             _localSeqence = 0;
             _remoteSequence = 0;
             _remoteWindowStart = 0;
-            _outgoingAcks = new NetPacket(PacketProperty.Ack, (_windowSize - 1) / BitsInByte + 2) { ChannelId = id };
+            _outgoingAcks = new NetPacket(PacketProperty.Ack, (_windowSize - 1) / BitsInByte + 2) {ChannelId = id};
         }
 
         public void LimitSendWindow(int packets) =>
@@ -309,7 +309,7 @@ namespace LiteNetLib
             {
                 _mustSendAcks = false;
                 NetDebug.Write("[RR]SendAcks");
-                lock (_outgoingAcks)
+                lock(_outgoingAcks)
                     Peer.SendUserData(_outgoingAcks);
             }
 
@@ -328,7 +328,7 @@ namespace LiteNetLib
                             break;
 
                         var netPacket = GetNextOutgoingPacket();
-                        netPacket.Sequence = (ushort)_localSeqence;
+                        netPacket.Sequence = (ushort) _localSeqence;
                         netPacket.ChannelId = _id;
                         _pendingPackets[_localSeqence % _windowSize].Init(netPacket);
                         _localSeqence = (_localSeqence + 1) % NetConstants.MaxSequence;
@@ -389,14 +389,14 @@ namespace LiteNetLib
                 if (relate >= _windowSize)
                 {
                     int newWindowStart = (_remoteWindowStart + relate - _windowSize + 1) % NetConstants.MaxSequence;
-                    _outgoingAcks.Sequence = (ushort)newWindowStart;
+                    _outgoingAcks.Sequence = (ushort) newWindowStart;
 
                     while (_remoteWindowStart != newWindowStart)
                     {
                         ackIdx = _remoteWindowStart % _windowSize;
                         ackByte = NetConstants.ChanneledHeaderSize + ackIdx / BitsInByte;
                         ackBit = ackIdx % BitsInByte;
-                        _outgoingAcks.RawData[ackByte] &= (byte)~(1 << ackBit);
+                        _outgoingAcks.RawData[ackByte] &= (byte) ~(1 << ackBit);
                         _remoteWindowStart = (_remoteWindowStart + 1) % NetConstants.MaxSequence;
                     }
                 }
@@ -414,7 +414,7 @@ namespace LiteNetLib
                     return false;
                 }
 
-                _outgoingAcks.RawData[ackByte] |= (byte)(1 << ackBit);
+                _outgoingAcks.RawData[ackByte] |= (byte) (1 << ackBit);
             }
 
             AddToPeerChannelSendQueue();

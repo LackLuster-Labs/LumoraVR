@@ -336,24 +336,24 @@ public static partial class UnityAvatarBuilder
             switch (data["propertyType"]?.Int() ?? 0)
             {
                 case 1:
-                    {
-                        var c = data["valueColor"];
-                        channels['r'] = c?["r"]?.Float() ?? 0f;
-                        channels['g'] = c?["g"]?.Float() ?? 0f;
-                        channels['b'] = c?["b"]?.Float() ?? 0f;
-                        channels['a'] = c?["a"]?.Float(1f) ?? 1f;
-                        break;
-                    }
+                {
+                    var c = data["valueColor"];
+                    channels['r'] = c?["r"]?.Float() ?? 0f;
+                    channels['g'] = c?["g"]?.Float() ?? 0f;
+                    channels['b'] = c?["b"]?.Float() ?? 0f;
+                    channels['a'] = c?["a"]?.Float(1f) ?? 1f;
+                    break;
+                }
                 case 2:
                 case 3:
-                    {
-                        var v = data["valueVector"];
-                        channels['x'] = v?["x"]?.Float() ?? 0f;
-                        channels['y'] = v?["y"]?.Float() ?? 0f;
-                        channels['z'] = v?["z"]?.Float() ?? 0f;
-                        channels['w'] = v?["w"]?.Float() ?? 0f;
-                        break;
-                    }
+                {
+                    var v = data["valueVector"];
+                    channels['x'] = v?["x"]?.Float() ?? 0f;
+                    channels['y'] = v?["y"]?.Float() ?? 0f;
+                    channels['z'] = v?["z"]?.Float() ?? 0f;
+                    channels['w'] = v?["w"]?.Float() ?? 0f;
+                    break;
+                }
                 default:
                     channels['\0'] = data["value"]?.Float() ?? 0f;
                     break;
@@ -384,27 +384,27 @@ public static partial class UnityAvatarBuilder
                         switch (field)
                         {
                             case Sync<colorHDR> color:
-                                {
-                                    var rest = color.Value;
-                                    var full = (colorHDR)value;
-                                    Switch(color, rest, new colorHDR(rest.r + (full.r - rest.r) * scale, rest.g + (full.g - rest.g) * scale,
-                                        rest.b + (full.b - rest.b) * scale, rest.a + (full.a - rest.a) * scale), sw, host);
-                                    break;
-                                }
+                            {
+                                var rest = color.Value;
+                                var full = (colorHDR)value;
+                                Switch(color, rest, new colorHDR(rest.r + (full.r - rest.r) * scale, rest.g + (full.g - rest.g) * scale,
+                                    rest.b + (full.b - rest.b) * scale, rest.a + (full.a - rest.a) * scale), sw, host);
+                                break;
+                            }
                             case Sync<float> number:
-                                {
-                                    float rest = number.Value;
-                                    Switch(number, rest, rest + ((float)value - rest) * scale, sw, host);
-                                    break;
-                                }
+                            {
+                                float rest = number.Value;
+                                Switch(number, rest, rest + ((float)value - rest) * scale, sw, host);
+                                break;
+                            }
                             case Sync<float4> vector:
-                                {
-                                    var rest = vector.Value;
-                                    var full = (float4)value;
-                                    Switch(vector, rest, new float4(rest.x + (full.x - rest.x) * scale, rest.y + (full.y - rest.y) * scale,
-                                        rest.z + (full.z - rest.z) * scale, rest.w + (full.w - rest.w) * scale), sw, host);
-                                    break;
-                                }
+                            {
+                                var rest = vector.Value;
+                                var full = (float4)value;
+                                Switch(vector, rest, new float4(rest.x + (full.x - rest.x) * scale, rest.y + (full.y - rest.y) * scale,
+                                    rest.z + (full.z - rest.z) * scale, rest.w + (full.w - rest.w) * scale), sw, host);
+                                break;
+                            }
                             case Sync<bool> flag:
                                 Switch(flag, flag.Value, scale >= 0.5f ? (bool)value : flag.Value, sw, host);
                                 break;

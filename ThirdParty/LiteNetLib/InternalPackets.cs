@@ -4,7 +4,7 @@ using LiteNetLib.Utils;
 
 namespace LiteNetLib
 {
-    internal sealed class NetConnectRequestPacket
+   internal sealed class NetConnectRequestPacket
     {
         public const int HeaderSize = 18;
         public readonly long ConnectionTime;
@@ -34,14 +34,14 @@ namespace LiteNetLib
 
             int peerId = BitConverter.ToInt32(packet.RawData, 13);
 
-            int addrSize = packet.RawData[HeaderSize - 1];
+            int addrSize = packet.RawData[HeaderSize-1];
             if (addrSize != 16 && addrSize != 28)
                 return null;
             byte[] addressBytes = new byte[addrSize];
             Buffer.BlockCopy(packet.RawData, HeaderSize, addressBytes, 0, addrSize);
 
             var reader = new NetDataReader(null, 0, 0);
-            if (packet.Size > HeaderSize + addrSize)
+            if (packet.Size > HeaderSize+addrSize)
                 reader.SetSource(packet.RawData, HeaderSize + addrSize, packet.Size);
 
             return new NetConnectRequestPacket(connectionTime, packet.ConnectionNumber, peerId, addressBytes, reader);
@@ -49,7 +49,7 @@ namespace LiteNetLib
 
         public static NetPacket Make(ReadOnlySpan<byte> connectData, SocketAddress addressBytes, long connectTime, int localId)
         {
-            var packet = new NetPacket(PacketProperty.ConnectRequest, connectData.Length + addressBytes.Size);
+            var packet = new NetPacket(PacketProperty.ConnectRequest, connectData.Length+addressBytes.Size);
 
             FastBitConverter.GetBytes(packet.RawData, 1, NetConstants.ProtocolId);
             FastBitConverter.GetBytes(packet.RawData, 5, connectTime);
@@ -111,7 +111,7 @@ namespace LiteNetLib
 
         public static NetPacket MakeNetworkChanged(LiteNetPeer peer)
         {
-            var packet = new NetPacket(PacketProperty.PeerNotFound, Size - 1);
+            var packet = new NetPacket(PacketProperty.PeerNotFound, Size-1);
             FastBitConverter.GetBytes(packet.RawData, 1, peer.ConnectTime);
             packet.RawData[9] = peer.ConnectionNum;
             packet.RawData[10] = 1;

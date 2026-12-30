@@ -63,63 +63,63 @@ internal static class WasmDecoder
                     ReadImports(s, module, limits);
                     break;
                 case 3:
-                    {
-                        int count = s.ReadCount(limits.MaxFunctions, "functions");
-                        var indices = new uint[count];
-                        for (int i = 0; i < count; i++)
-                            indices[i] = s.ReadU32();
-                        module.DefinedFunctionTypeIndices = indices;
-                        declaredFunctions = count;
-                        break;
-                    }
+                {
+                    int count = s.ReadCount(limits.MaxFunctions, "functions");
+                    var indices = new uint[count];
+                    for (int i = 0; i < count; i++)
+                        indices[i] = s.ReadU32();
+                    module.DefinedFunctionTypeIndices = indices;
+                    declaredFunctions = count;
+                    break;
+                }
                 case 4:
+                {
+                    int count = s.ReadCount(limits.MaxTables, "tables");
+                    var tables = new WasmTableType[count];
+                    for (int i = 0; i < count; i++)
                     {
-                        int count = s.ReadCount(limits.MaxTables, "tables");
-                        var tables = new WasmTableType[count];
-                        for (int i = 0; i < count; i++)
-                        {
-                            var elementType = s.ReadReferenceType();
-                            tables[i] = new WasmTableType(elementType, s.ReadLimits());
-                        }
-                        module.DefinedTables = tables;
-                        break;
+                        var elementType = s.ReadReferenceType();
+                        tables[i] = new WasmTableType(elementType, s.ReadLimits());
                     }
+                    module.DefinedTables = tables;
+                    break;
+                }
                 case 5:
-                    {
-                        int count = s.ReadCount(limits.MaxTables, "memories");
-                        var memories = new WasmMemoryType[count];
-                        for (int i = 0; i < count; i++)
-                            memories[i] = new WasmMemoryType(s.ReadLimits());
-                        module.DefinedMemories = memories;
-                        break;
-                    }
+                {
+                    int count = s.ReadCount(limits.MaxTables, "memories");
+                    var memories = new WasmMemoryType[count];
+                    for (int i = 0; i < count; i++)
+                        memories[i] = new WasmMemoryType(s.ReadLimits());
+                    module.DefinedMemories = memories;
+                    break;
+                }
                 case 6:
+                {
+                    int count = s.ReadCount(limits.MaxGlobals, "globals");
+                    var globals = new WasmGlobalDefinition[count];
+                    for (int i = 0; i < count; i++)
                     {
-                        int count = s.ReadCount(limits.MaxGlobals, "globals");
-                        var globals = new WasmGlobalDefinition[count];
-                        for (int i = 0; i < count; i++)
-                        {
-                            var type = ReadGlobalType(s);
-                            globals[i] = new WasmGlobalDefinition { Type = type, Init = ReadConstExpr(s) };
-                        }
-                        module.DefinedGlobals = globals;
-                        break;
+                        var type = ReadGlobalType(s);
+                        globals[i] = new WasmGlobalDefinition { Type = type, Init = ReadConstExpr(s) };
                     }
+                    module.DefinedGlobals = globals;
+                    break;
+                }
                 case 7:
+                {
+                    int count = s.ReadCount(limits.MaxExports, "exports");
+                    var exports = new WasmExport[count];
+                    for (int i = 0; i < count; i++)
                     {
-                        int count = s.ReadCount(limits.MaxExports, "exports");
-                        var exports = new WasmExport[count];
-                        for (int i = 0; i < count; i++)
-                        {
-                            string exportName = s.ReadName();
-                            byte kind = s.ReadByte();
-                            if (kind > 3)
-                                throw WasmReader.Malformed("malformed export kind");
-                            exports[i] = new WasmExport(exportName, (WasmExternKind)kind, s.ReadU32());
-                        }
-                        module.ExportList = exports;
-                        break;
+                        string exportName = s.ReadName();
+                        byte kind = s.ReadByte();
+                        if (kind > 3)
+                            throw WasmReader.Malformed("malformed export kind");
+                        exports[i] = new WasmExport(exportName, (WasmExternKind)kind, s.ReadU32());
                     }
+                    module.ExportList = exports;
+                    break;
+                }
                 case 8:
                     module.Start = s.ReadU32();
                     break;

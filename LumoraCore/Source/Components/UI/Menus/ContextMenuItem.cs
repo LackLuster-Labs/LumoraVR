@@ -131,9 +131,9 @@ public class ContextMenuItem
     // pixels, inner-to-outer arc width
     public float Thickness { get; set; } = 42.5f;
 
-    public float AngleEnd => AngleStart + ArcLength;
-    public float AngleMiddle => AngleStart + ArcLength * 0.5f;
-    public float RadiusEnd => RadiusStart + Thickness;
+    public float AngleEnd     => AngleStart + ArcLength;
+    public float AngleMiddle  => AngleStart + ArcLength * 0.5f;
+    public float RadiusEnd    => RadiusStart + Thickness;
     public float RadiusMiddle => RadiusStart + Thickness * 0.5f;
 }
 
@@ -193,9 +193,9 @@ public class ContextMenuPage
     {
         Items.Add(new ContextMenuItem
         {
-            Label = label,
+            Label     = label,
             OnPressed = onPressed,
-            IconPath = iconPath,
+            IconPath  = iconPath,
         });
         return this;
     }
@@ -207,16 +207,16 @@ public class ContextMenuPage
 
         // one item = the whole ring
         float separation = Items.Count > 1 ? SeparationAngle : 0f;
-        float totalGap = separation * Items.Count;
+        float totalGap  = separation * Items.Count;
         float available = 360f - totalGap;
-        float slice = available / Items.Count;
+        float slice     = available / Items.Count;
 
         // from nine oclock clockwise = left, top, right, bottom
         float angle = 180f;
         foreach (var item in Items)
         {
             item.AngleStart = angle + separation * 0.5f;
-            item.ArcLength = slice;
+            item.ArcLength  = slice;
             angle += slice + separation;
         }
     }

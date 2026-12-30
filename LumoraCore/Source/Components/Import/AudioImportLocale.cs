@@ -64,7 +64,7 @@ public static class AudioImportLocale
 
     public static readonly LocaleText Gone = "AudioImport.Problem.Gone".AsLocale("The file is gone.");
     public static LocaleText CantPlay(string reason) => "AudioImport.Problem.CantPlay".AsLocale("It can't be played: {0}", reason);
-    public static LocaleText WontDecode(in LocaleText reason) => "AudioImport.Problem.WontDecode".AsLocale("It would not decode: {0}", reason);
+    public static LocaleText WontDecode(in LocaleText reason) =>"AudioImport.Problem.WontDecode".AsLocale("It would not decode: {0}", reason);
     public static readonly LocaleText UnknownFormat = "AudioImport.Problem.UnknownFormat".AsLocale("unknown format.");
     public static LocaleText CantRead(string reason) => "AudioImport.Problem.CantRead".AsLocale("It could not be read: {0}", reason);
     public static readonly LocaleText NoneSupported = "AudioImport.NoneSupported".AsLocale(

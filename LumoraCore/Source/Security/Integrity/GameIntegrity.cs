@@ -261,21 +261,21 @@ public static class GameIntegrity
         switch (_mode)
         {
             case IntegrityMode.Release:
-                {
-                    ReleaseManifest? manifest;
-                    lock (Gate)
-                        manifest = _manifest;
-                    // no usable list and the verdict already says so. listing files on top would make two copies of one
-                    // build differ on assembly load order
-                    if (manifest == null)
-                        return patcher ? $"{name}|{Evidence(location)}" : null;
-                    if (location.Length == 0)
-                        return $"{name}|image";
-                    var hash = HashFile(location);
-                    if (hash == null)
-                        return $"{name}|unreadable file";
-                    return manifest.Allows(Path.GetFileName(location), hash) ? null : $"{name}|{hash}";
-                }
+            {
+                ReleaseManifest? manifest;
+                lock (Gate)
+                    manifest = _manifest;
+                // no usable list and the verdict already says so. listing files on top would make two copies of one
+                // build differ on assembly load order
+                if (manifest == null)
+                    return patcher ? $"{name}|{Evidence(location)}" : null;
+                if (location.Length == 0)
+                    return $"{name}|image";
+                var hash = HashFile(location);
+                if (hash == null)
+                    return $"{name}|unreadable file";
+                return manifest.Allows(Path.GetFileName(location), hash) ? null : $"{name}|{hash}";
+            }
             default:
                 return patcher ? $"{name}|{Evidence(location)}" : null;
         }

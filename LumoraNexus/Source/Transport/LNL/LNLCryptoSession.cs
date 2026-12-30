@@ -219,8 +219,8 @@ internal sealed class LNLCryptoSession : IDisposable
             _receiveKey = _isClient ? h2cKey : c2hKey;
             _sendNonceBase = _isClient ? c2hNonce : h2cNonce;
             _receiveNonceBase = _isClient ? h2cNonce : c2hNonce;
-            _txGcm = new AesGcm(_sendKey, TagLen);
-            _rxGcm = new AesGcm(_receiveKey, TagLen);
+            _txGcm = new AesGcm(_sendKey,TagLen);
+            _rxGcm = new AesGcm(_receiveKey,TagLen);
             return true;
         }
         catch (CryptographicException)

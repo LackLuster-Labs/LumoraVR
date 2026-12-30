@@ -318,33 +318,33 @@ public sealed partial class QuickHomePage : QuickPage
         switch (pin.Kind)
         {
             case QuickPins.Kind.World:
-                {
-                    var world = feed.FromPin(pin);
-                    tile.Face.SetText(world.Name);
-                    tile.Face.SetPicture(feed.Pictures.For(world));
-                    tile.Face.SetTip(QuickEditLocale.OpensWorld(world.Name).Resolve());
-                    break;
-                }
+            {
+                var world = feed.FromPin(pin);
+                tile.Face.SetText(world.Name);
+                tile.Face.SetPicture(feed.Pictures.For(world));
+                tile.Face.SetTip(QuickEditLocale.OpensWorld(world.Name).Resolve());
+                break;
+            }
             case QuickPins.Kind.Avatar:
-                {
-                    // the shelf is only read once something has shown it, until then the name and picture stored in the pin have to do
-                    var held = AvatarShelf.Current.Find(pin.Id);
-                    string name = held?.Name ?? pin.Name;
-                    tile.Face.SetText(name);
-                    tile.Face.SetPicture(feed.Pictures.For(new QuickWorldEntry { Key = pin.Id, PictureHash = held?.Entry.ThumbnailHash ?? PictureHash(pin.Picture) }), square: true);
-                    tile.Face.SetLit(!Editing && AvatarWear.IsWorn(pin.Id));
-                    tile.Face.SetTip(QuickEditLocale.WearsAvatar(name).Resolve());
-                    break;
-                }
+            {
+                // the shelf is only read once something has shown it, until then the name and picture stored in the pin have to do
+                var held = AvatarShelf.Current.Find(pin.Id);
+                string name = held?.Name ?? pin.Name;
+                tile.Face.SetText(name);
+                tile.Face.SetPicture(feed.Pictures.For(new QuickWorldEntry { Key = pin.Id, PictureHash = held?.Entry.ThumbnailHash ?? PictureHash(pin.Picture) }), square: true);
+                tile.Face.SetLit(!Editing && AvatarWear.IsWorn(pin.Id));
+                tile.Face.SetTip(QuickEditLocale.WearsAvatar(name).Resolve());
+                break;
+            }
             default:
-                {
-                    var friend = Engine.Current?.Social?.FindFriend(pin.Id);
-                    string name = friend?.Username ?? pin.Name;
-                    tile.Face.SetText(name);
-                    tile.Face.SetFace(pin.Id, name, friend?.AvatarHash ?? pin.Picture, friend?.AnimatedPictures == true, friend?.Presence.Mode);
-                    tile.Face.SetTip(QuickEditLocale.OpensFriend(name).Resolve());
-                    break;
-                }
+            {
+                var friend = Engine.Current?.Social?.FindFriend(pin.Id);
+                string name = friend?.Username ?? pin.Name;
+                tile.Face.SetText(name);
+                tile.Face.SetFace(pin.Id, name, friend?.AvatarHash ?? pin.Picture, friend?.AnimatedPictures == true, friend?.Presence.Mode);
+                tile.Face.SetTip(QuickEditLocale.OpensFriend(name).Resolve());
+                break;
+            }
         }
     }
 

@@ -9,7 +9,7 @@ public interface ISyncObject
 {
     List<ISyncMember> SyncMembers { get; }
 
-    RefID ReferenceID { get; }
+	RefID ReferenceID { get; }
 
     bool IsAuthority { get; }
 }

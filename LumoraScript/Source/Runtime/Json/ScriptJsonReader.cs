@@ -66,23 +66,23 @@ public static class ScriptJsonReader
         switch (reader.TokenType)
         {
             case JsonTokenType.StartObject:
+            {
+                var members = new List<KeyValuePair<string, ScriptJson>>();
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
                 {
-                    var members = new List<KeyValuePair<string, ScriptJson>>();
-                    while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
-                    {
-                        string key = reader.GetString()!;
-                        reader.Read();
-                        members.Add(new KeyValuePair<string, ScriptJson>(key, Read(ref reader, budget)));
-                    }
-                    return ScriptJsonObject.Of(budget, members);
+                    string key = reader.GetString()!;
+                    reader.Read();
+                    members.Add(new KeyValuePair<string, ScriptJson>(key, Read(ref reader, budget)));
                 }
+                return ScriptJsonObject.Of(budget, members);
+            }
             case JsonTokenType.StartArray:
-                {
-                    var items = new List<ScriptJson>();
-                    while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
-                        items.Add(Read(ref reader, budget));
-                    return ScriptJsonArray.Of(budget, items);
-                }
+            {
+                var items = new List<ScriptJson>();
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                    items.Add(Read(ref reader, budget));
+                return ScriptJsonArray.Of(budget, items);
+            }
             case JsonTokenType.String:
                 return ScriptJsonValue.Of(budget, reader.GetString());
             case JsonTokenType.Number:

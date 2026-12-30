@@ -60,92 +60,92 @@ public static partial class UnityAvatarBuilder
             switch (action.Class)
             {
                 case "ObjectToggleAction":
-                    {
-                        if (Object(data["obj"]) is not { } target)
-                            return Missing();
-                        target.ActiveSelf.Value = (data["mode"]?.Int() ?? 0) switch { 0 => true, 1 => false, _ => !target.ActiveSelf.Value };
-                        return true;
-                    }
+                {
+                    if (Object(data["obj"]) is not { } target)
+                        return Missing();
+                    target.ActiveSelf.Value = (data["mode"]?.Int() ?? 0) switch { 0 => true, 1 => false, _ => !target.ActiveSelf.Value };
+                    return true;
+                }
                 case "ScaleAction":
-                    {
-                        if (Object(data["obj"]) is not { } target)
-                            return Missing();
-                        target.LocalScale.Value *= data["scale"]?.Float(1f) ?? 1f;
-                        return true;
-                    }
+                {
+                    if (Object(data["obj"]) is not { } target)
+                        return Missing();
+                    target.LocalScale.Value *= data["scale"]?.Float(1f) ?? 1f;
+                    return true;
+                }
                 case "BlendShapeAction":
-                    {
-                        var shape = data["blendShape"]?.Text;
-                        if (string.IsNullOrEmpty(shape))
-                            return false;
-                        SkinnedMeshRenderer? renderer = null;
-                        if ((data["allRenderers"]?.Int(1) ?? 1) == 0 && (renderer = Component(data["renderer"])?.GetComponent<SkinnedMeshRenderer>()) == null)
-                            return Missing();
-                        _upload ??= _model.AddSlot("Upload State");
-                        var driver = _upload.AttachComponent<BlendShapeSwitchDriver>();
-                        driver.On.Value = true;
-                        driver.Renderer.Target = renderer!;
-                        driver.Scope.Target = _model;
-                        driver.BlendShape.Value = shape;
-                        driver.Weight.Value = (data["blendShapeValue"]?.Float(100f) ?? 100f) / 100f;
-                        driver.Priority.Value = UploadShapePriority;
-                        // part of the rest a switch measures its shape weights against
-                        // a switch putting the shape back to 0 is a change from this not from the meshes own weight
-                        var meshes = renderer != null ? new[] { renderer } : _model.GetComponentsInChildren<SkinnedMeshRenderer>().ToArray();
-                        foreach (var mesh in meshes)
-                            if (PathTo(mesh.Slot) is { } path)
-                            {
-                                var binding = new UnityBinding(path, 137, "blendShape." + shape, null);
-                                _restPose.Floats[binding] = driver.Weight.Value * 100f;
-                                _uploadPlan?.Rest.Floats.TryAdd(binding, driver.Weight.Value * 100f);
-                            }
-                        return true;
-                    }
-                case "MaterialAction":
-                    {
-                        var holder = Component(data["renderer"]) ?? Object(data["obj"]);
-                        var materials = holder != null ? MaterialSlotsOf(holder) : new List<AssetRef<MaterialAsset>>();
-                        int index = data["materialIndex"]?.Int() ?? 0;
-                        var material = UnityVrcFury.Guid(data["mat"]) is { } guid ? _materialFor?.Invoke(guid) : null;
-                        if (material == null || index < 0 || index >= materials.Count)
-                            return Missing();
-                        materials[index].Target = material;
-                        return true;
-                    }
-                case "MaterialPropertyAction":
-                    {
-                        var property = data["propertyName"]?.Text;
-                        if (string.IsNullOrEmpty(property))
-                            return false;
-                        var properties = new Dictionary<string, Dictionary<char, float>>(StringComparer.Ordinal) { [property] = PropertyChannels(data) };
-                        var slots = new List<Slot>();
-                        if ((data["affectAllMeshes"]?.Int() ?? 0) != 0)
+                {
+                    var shape = data["blendShape"]?.Text;
+                    if (string.IsNullOrEmpty(shape))
+                        return false;
+                    SkinnedMeshRenderer? renderer = null;
+                    if ((data["allRenderers"]?.Int(1) ?? 1) == 0 && (renderer = Component(data["renderer"])?.GetComponent<SkinnedMeshRenderer>()) == null)
+                        return Missing();
+                    _upload ??= _model.AddSlot("Upload State");
+                    var driver = _upload.AttachComponent<BlendShapeSwitchDriver>();
+                    driver.On.Value = true;
+                    driver.Renderer.Target = renderer!;
+                    driver.Scope.Target = _model;
+                    driver.BlendShape.Value = shape;
+                    driver.Weight.Value = (data["blendShapeValue"]?.Float(100f) ?? 100f) / 100f;
+                    driver.Priority.Value = UploadShapePriority;
+                    // part of the rest a switch measures its shape weights against
+                    // a switch putting the shape back to 0 is a change from this not from the meshes own weight
+                    var meshes = renderer != null ? new[] { renderer } : _model.GetComponentsInChildren<SkinnedMeshRenderer>().ToArray();
+                    foreach (var mesh in meshes)
+                        if (PathTo(mesh.Slot) is { } path)
                         {
-                            slots.AddRange(_model.GetComponentsInChildren<SkinnedMeshRenderer>().Select(r => r.Slot));
-                            slots.AddRange(_model.GetComponentsInChildren<MeshRenderer>().Select(r => r.Slot));
+                            var binding = new UnityBinding(path, 137, "blendShape." + shape, null);
+                            _restPose.Floats[binding] = driver.Weight.Value * 100f;
+                            _uploadPlan?.Rest.Floats.TryAdd(binding, driver.Weight.Value * 100f);
                         }
-                        else if ((Object(data["renderer2"]) ?? Component(data["renderer"])) is { } one)
-                            slots.Add(one);
-                        bool any = false;
-                        foreach (var slot in slots.Distinct())
-                            foreach (var material in OwnMaterials(slot))
-                                foreach (var (field, value) in MaterialFieldValues(material, properties))
-                                {
-                                    field.BoxedValue = value;
-                                    any = true;
-                                }
-                        return any;
-                    }
-                case "AnimationClipAction":
+                    return true;
+                }
+                case "MaterialAction":
+                {
+                    var holder = Component(data["renderer"]) ?? Object(data["obj"]);
+                    var materials = holder != null ? MaterialSlotsOf(holder) : new List<AssetRef<MaterialAsset>>();
+                    int index = data["materialIndex"]?.Int() ?? 0;
+                    var material = UnityVrcFury.Guid(data["mat"]) is { } guid ? _materialFor?.Invoke(guid) : null;
+                    if (material == null || index < 0 || index >= materials.Count)
+                        return Missing();
+                    materials[index].Target = material;
+                    return true;
+                }
+                case "MaterialPropertyAction":
+                {
+                    var property = data["propertyName"]?.Text;
+                    if (string.IsNullOrEmpty(property))
+                        return false;
+                    var properties = new Dictionary<string, Dictionary<char, float>>(StringComparer.Ordinal) { [property] = PropertyChannels(data) };
+                    var slots = new List<Slot>();
+                    if ((data["affectAllMeshes"]?.Int() ?? 0) != 0)
                     {
-                        var clip = ActionClip(data["clip"]);
-                        if (clip == null)
-                            return Missing();
-                        var pose = new UnityPose();
-                        pose.Add(clip, 0f, play: false);
-                        ApplyRest(pose);
-                        return true;
+                        slots.AddRange(_model.GetComponentsInChildren<SkinnedMeshRenderer>().Select(r => r.Slot));
+                        slots.AddRange(_model.GetComponentsInChildren<MeshRenderer>().Select(r => r.Slot));
                     }
+                    else if ((Object(data["renderer2"]) ?? Component(data["renderer"])) is { } one)
+                        slots.Add(one);
+                    bool any = false;
+                    foreach (var slot in slots.Distinct())
+                        foreach (var material in OwnMaterials(slot))
+                            foreach (var (field, value) in MaterialFieldValues(material, properties))
+                            {
+                                field.BoxedValue = value;
+                                any = true;
+                            }
+                    return any;
+                }
+                case "AnimationClipAction":
+                {
+                    var clip = ActionClip(data["clip"]);
+                    if (clip == null)
+                        return Missing();
+                    var pose = new UnityPose();
+                    pose.Add(clip, 0f, play: false);
+                    ApplyRest(pose);
+                    return true;
+                }
                 default:
                     Skip("upload actions of other kinds");
                     return false;
@@ -164,24 +164,24 @@ public static partial class UnityAvatarBuilder
             switch (data["propertyType"]?.Int() ?? 0)
             {
                 case 1:
-                    {
-                        var c = data["valueColor"];
-                        channels['r'] = c?["r"]?.Float() ?? 0f;
-                        channels['g'] = c?["g"]?.Float() ?? 0f;
-                        channels['b'] = c?["b"]?.Float() ?? 0f;
-                        channels['a'] = c?["a"]?.Float(1f) ?? 1f;
-                        break;
-                    }
+                {
+                    var c = data["valueColor"];
+                    channels['r'] = c?["r"]?.Float() ?? 0f;
+                    channels['g'] = c?["g"]?.Float() ?? 0f;
+                    channels['b'] = c?["b"]?.Float() ?? 0f;
+                    channels['a'] = c?["a"]?.Float(1f) ?? 1f;
+                    break;
+                }
                 case 2:
                 case 3:
-                    {
-                        var v = data["valueVector"];
-                        channels['x'] = v?["x"]?.Float() ?? 0f;
-                        channels['y'] = v?["y"]?.Float() ?? 0f;
-                        channels['z'] = v?["z"]?.Float() ?? 0f;
-                        channels['w'] = v?["w"]?.Float() ?? 0f;
-                        break;
-                    }
+                {
+                    var v = data["valueVector"];
+                    channels['x'] = v?["x"]?.Float() ?? 0f;
+                    channels['y'] = v?["y"]?.Float() ?? 0f;
+                    channels['z'] = v?["z"]?.Float() ?? 0f;
+                    channels['w'] = v?["w"]?.Float() ?? 0f;
+                    break;
+                }
                 default:
                     channels['\0'] = data["value"]?.Float() ?? 0f;
                     break;

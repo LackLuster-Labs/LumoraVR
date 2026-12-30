@@ -359,13 +359,13 @@ public sealed class FluidColliderGather
         switch (collider)
         {
             case BoxCollider box:
-                {
-                    var size = box.Size.Value;
-                    record.Kind = FluidLayout.ColliderBox;
-                    record.HalfExtents = new float3(MathF.Abs(size.x) * abs.x, MathF.Abs(size.y) * abs.y, MathF.Abs(size.z) * abs.z) * 0.5f;
-                    extent = record.HalfExtents.Length;
-                    break;
-                }
+            {
+                var size = box.Size.Value;
+                record.Kind = FluidLayout.ColliderBox;
+                record.HalfExtents = new float3(MathF.Abs(size.x) * abs.x, MathF.Abs(size.y) * abs.y, MathF.Abs(size.z) * abs.z) * 0.5f;
+                extent = record.HalfExtents.Length;
+                break;
+            }
             case SphereCollider sphere:
                 record.Kind = FluidLayout.ColliderSphere;
                 record.Radius = MathF.Abs(sphere.Radius.Value) * MathF.Max(abs.x, MathF.Max(abs.y, abs.z));
@@ -392,34 +392,34 @@ public sealed class FluidColliderGather
                 break;
             case MeshCollider:
             case ConvexHullCollider:
+            {
+                var grid = FluidTriangleGridCache.Shared.Get(MeshOf(collider), out bool building);
+                if (grid == null)
                 {
-                    var grid = FluidTriangleGridCache.Shared.Get(MeshOf(collider), out bool building);
-                    if (grid == null)
-                    {
-                        if (building && !Holding && !_warnedMesh)
-                        {
-                            _warnedMesh = true;
-                            LeftOutMesh = true;
-                            LumoraLogger.Warn($"Fluids: a mesh collider on '{slot.Name.Value}' is still building its grid; the fluid goes on without it for now");
-                        }
-                        return false;
-                    }
-                    if (grid.TriangleCount > FluidTriangleGridCache.WarnTriangles && !_warnedMesh)
+                    if (building && !Holding && !_warnedMesh)
                     {
                         _warnedMesh = true;
-                        LumoraLogger.Warn($"Fluids: a mesh collider on '{slot.Name.Value}' has {grid.TriangleCount} triangles; its grid takes {grid.Bytes / (1024 * 1024)} MB");
+                        LeftOutMesh = true;
+                        LumoraLogger.Warn($"Fluids: a mesh collider on '{slot.Name.Value}' is still building its grid; the fluid goes on without it for now");
                     }
-                    bool convex = collider is ConvexHullCollider || (collider is MeshCollider mesh && mesh.Convex.Value);
-                    record.Kind = convex ? FluidLayout.ColliderConvex : FluidLayout.ColliderMesh;
-                    // triangles stay in collider space. uniform scale rides along, non-uniform takes the largest axis
-                    record.Scale = MathF.Max(abs.x, MathF.Max(abs.y, abs.z));
-                    record.GridIndex = (uint)GridIndex(grid);
-                    var h = grid.Header;
-                    var size = new float3(h.DimX, h.DimY, h.DimZ) * h.CellSize;
-                    record.HalfExtents = size * 0.5f * record.Scale;
-                    extent = (h.Origin * record.Scale).Length + record.HalfExtents.Length * 2f;
-                    break;
+                    return false;
                 }
+                if (grid.TriangleCount > FluidTriangleGridCache.WarnTriangles && !_warnedMesh)
+                {
+                    _warnedMesh = true;
+                    LumoraLogger.Warn($"Fluids: a mesh collider on '{slot.Name.Value}' has {grid.TriangleCount} triangles; its grid takes {grid.Bytes / (1024 * 1024)} MB");
+                }
+                bool convex = collider is ConvexHullCollider || (collider is MeshCollider mesh && mesh.Convex.Value);
+                record.Kind = convex ? FluidLayout.ColliderConvex : FluidLayout.ColliderMesh;
+                // triangles stay in collider space. uniform scale rides along, non-uniform takes the largest axis
+                record.Scale = MathF.Max(abs.x, MathF.Max(abs.y, abs.z));
+                record.GridIndex = (uint)GridIndex(grid);
+                var h = grid.Header;
+                var size = new float3(h.DimX, h.DimY, h.DimZ) * h.CellSize;
+                record.HalfExtents = size * 0.5f * record.Scale;
+                extent = (h.Origin * record.Scale).Length + record.HalfExtents.Length * 2f;
+                break;
+            }
             default:
                 return false;
         }

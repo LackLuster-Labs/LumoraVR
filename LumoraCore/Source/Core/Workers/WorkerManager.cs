@@ -32,12 +32,12 @@ public class WorkerManager
         nameToIndex = new Dictionary<string, int>();
         types = new List<Type>();
         typesToRegister = new HashSet<string>();
-
+        
         indexTable = new SyncArray<string>();
         indexTable.Initialize(world, world.RootSlot);
         indexTable.EndInitPhase();
         indexTable.DataWritten += NewIndexes;
-
+        
         if (world.IsAuthority)
         {
             // Index 0 is reserved for null/unknown types

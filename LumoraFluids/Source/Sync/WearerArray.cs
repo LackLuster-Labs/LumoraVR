@@ -86,31 +86,31 @@ public class WearerArray<T> : SyncArray<T>
             switch (mode)
             {
                 case ModeSparseValues:
+                {
+                    reader.Read7BitEncoded();
+                    ulong changed = reader.Read7BitEncoded();
+                    if (count == 0 || count != limit || changed > (ulong)limit)
+                        return WearerRule.Reshaped(this, sender, "written before it was sized");
+                    for (ulong i = 0; i < changed; i++)
                     {
-                        reader.Read7BitEncoded();
-                        ulong changed = reader.Read7BitEncoded();
-                        if (count == 0 || count != limit || changed > (ulong)limit)
-                            return WearerRule.Reshaped(this, sender, "written before it was sized");
-                        for (ulong i = 0; i < changed; i++)
-                        {
-                            ulong index = reader.Read7BitEncoded();
-                            if (index >= (ulong)limit)
-                                return WearerRule.Reshaped(this, sender, "index past its length");
-                            SyncCoder.Decode<T>(reader);
-                        }
-                        return MessageValidity.Valid;
+                        ulong index = reader.Read7BitEncoded();
+                        if (index >= (ulong)limit)
+                            return WearerRule.Reshaped(this, sender, "index past its length");
+                        SyncCoder.Decode<T>(reader);
                     }
+                    return MessageValidity.Valid;
+                }
                 case ModeFullSnapshot:
-                    {
-                        ulong size = reader.Read7BitEncoded();
-                        return count == 0 && IsSizing(size) ? MessageValidity.Valid : WearerRule.Reshaped(this, sender, "replaced whole");
-                    }
+                {
+                    ulong size = reader.Read7BitEncoded();
+                    return count == 0 && IsSizing(size) ? MessageValidity.Valid : WearerRule.Reshaped(this, sender, "replaced whole");
+                }
                 case ModeAppended:
-                    {
-                        ulong from = reader.Read7BitEncoded();
-                        ulong added = reader.Read7BitEncoded();
-                        return count == 0 && from == 0 && IsSizing(added) ? MessageValidity.Valid : WearerRule.Reshaped(this, sender, "grown");
-                    }
+                {
+                    ulong from = reader.Read7BitEncoded();
+                    ulong added = reader.Read7BitEncoded();
+                    return count == 0 && from == 0 && IsSizing(added) ? MessageValidity.Valid : WearerRule.Reshaped(this, sender, "grown");
+                }
                 default:
                     return WearerRule.Reshaped(this, sender, "record of unknown shape");
             }

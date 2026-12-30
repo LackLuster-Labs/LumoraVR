@@ -114,11 +114,11 @@ public sealed partial class PackageScriptLowerer
             case PackageScriptExpressionKind.Cast:
                 return ResolveType(e.Type!, Owner(c));
             case PackageScriptExpressionKind.Binary when e.Text == "+":
-                {
-                    var a = Guess(e.Left!, body, c, depth + 1);
-                    var b = Guess(e.Right!, body, c, depth + 1);
-                    return a?.Kind == PackageScriptTypeKind.String || b?.Kind == PackageScriptTypeKind.String ? PackageScriptType.String : a ?? b;
-                }
+            {
+                var a = Guess(e.Left!, body, c, depth + 1);
+                var b = Guess(e.Right!, body, c, depth + 1);
+                return a?.Kind == PackageScriptTypeKind.String || b?.Kind == PackageScriptTypeKind.String ? PackageScriptType.String : a ?? b;
+            }
             case PackageScriptExpressionKind.Invoke when e.Target is { Kind: PackageScriptExpressionKind.Member } callee:
                 switch (callee.Text)
                 {
@@ -133,34 +133,34 @@ public sealed partial class PackageScriptLowerer
             case PackageScriptExpressionKind.Index:
                 return Guess(e.Target!, body, c, depth + 1) is { Kind: PackageScriptTypeKind.Array } array ? array.Element : null;
             case PackageScriptExpressionKind.Name:
+            {
+                if (c.Lookup(e.Text) is { } known && known.Type.Kind != PackageScriptTypeKind.Unknown)
+                    return known.Type;
+                foreach (var statement in Every(body))
                 {
-                    if (c.Lookup(e.Text) is { } known && known.Type.Kind != PackageScriptTypeKind.Unknown)
-                        return known.Type;
-                    foreach (var statement in Every(body))
+                    if (statement.Kind != PackageScriptStatementKind.Local)
+                        continue;
+                    foreach (var (name, value) in statement.Declarations)
                     {
-                        if (statement.Kind != PackageScriptStatementKind.Local)
+                        if (name != e.Text)
                             continue;
-                        foreach (var (name, value) in statement.Declarations)
-                        {
-                            if (name != e.Text)
-                                continue;
-                            if (statement.Type!.Name != "var")
-                                return ResolveType(statement.Type, Owner(c));
-                            return value != null ? Guess(value, body, c, depth + 1) : null;
-                        }
-                        if (statement.Kind == PackageScriptStatementKind.Foreach && statement.Name == e.Text)
-                            return null;
+                        if (statement.Type!.Name != "var")
+                            return ResolveType(statement.Type, Owner(c));
+                        return value != null ? Guess(value, body, c, depth + 1) : null;
                     }
-                    foreach (var statement in Every(body))
-                    {
-                        if (statement.Kind == PackageScriptStatementKind.Foreach && statement.Name == e.Text && statement.Expression != null)
-                            return statement.Type?.Name is { } typed && typed != "var" ? ResolveType(statement.Type, Owner(c))
-                                : Guess(statement.Expression, body, c, depth + 1) is { Kind: PackageScriptTypeKind.Array } each ? each.Element : null;
-                    }
-                    if (_fields.TryGetValue(e.Text, out var field))
-                        return field.Type;
-                    return _class.Field(e.Text) is { } member ? ResolveType(member.Type, member.Owner) : null;
+                    if (statement.Kind == PackageScriptStatementKind.Foreach && statement.Name == e.Text)
+                        return null;
                 }
+                foreach (var statement in Every(body))
+                {
+                    if (statement.Kind == PackageScriptStatementKind.Foreach && statement.Name == e.Text && statement.Expression != null)
+                        return statement.Type?.Name is { } typed && typed != "var" ? ResolveType(statement.Type, Owner(c))
+                            : Guess(statement.Expression, body, c, depth + 1) is { Kind: PackageScriptTypeKind.Array } each ? each.Element : null;
+                }
+                if (_fields.TryGetValue(e.Text, out var field))
+                    return field.Type;
+                return _class.Field(e.Text) is { } member ? ResolveType(member.Type, member.Owner) : null;
+            }
         }
         return null;
     }
@@ -239,13 +239,13 @@ public sealed partial class PackageScriptLowerer
             case "Contains" when arguments.Count == 1:
                 return new Val(Port(Node("ListContains", loom, ("list", list.Expr), ("item", Arg(0, element).Expr)), "found"), PackageScriptType.Bool);
             case "TryGetValue" when arguments.Count == 2 && arguments[1].Modifier == "out":
-                {
-                    var index = Share(Arg(0, PackageScriptType.Int).Expr ?? Lit(0), "index");
-                    var inside = Node("And", "bool,bool", ("a", Node("GreaterOrEqual", "int,int", ("a", index), ("b", Lit(0)))),
-                        ("b", Node("LessThan", "int,int", ("a", index), ("b", Node("ListCount", loom, ("list", list.Expr))))));
-                    OutTo(arguments[1].Value, new Val(Port(Node("ListGetAt", loom, ("list", list.Expr), ("index", index)), "item"), element), element, c, line);
-                    return new Val(inside, PackageScriptType.Bool);
-                }
+            {
+                var index = Share(Arg(0, PackageScriptType.Int).Expr ?? Lit(0), "index");
+                var inside = Node("And", "bool,bool", ("a", Node("GreaterOrEqual", "int,int", ("a", index), ("b", Lit(0)))),
+                    ("b", Node("LessThan", "int,int", ("a", index), ("b", Node("ListCount", loom, ("list", list.Expr))))));
+                OutTo(arguments[1].Value, new Val(Port(Node("ListGetAt", loom, ("list", list.Expr), ("index", index)), "item"), element), element, c, line);
+                return new Val(inside, PackageScriptType.Bool);
+            }
         }
         _report.Calls--;
         _report.CallsReal--;
@@ -268,26 +268,26 @@ public sealed partial class PackageScriptLowerer
                 c.Emit(new LoomNodeStatement { Call = Node("DictSetKey", sig, ("dictionary", dictionary.Expr), ("key", Arg(0, key).Expr), ("value", Arg(1, value).Expr)) });
                 return new Val(null, PackageScriptType.Void);
             case "Remove" when arguments.Count == 1:
+            {
+                var call = Node("DictRemoveKey", sig, ("dictionary", dictionary.Expr), ("key", Arg(0, key).Expr));
+                if (!wantValue)
                 {
-                    var call = Node("DictRemoveKey", sig, ("dictionary", dictionary.Expr), ("key", Arg(0, key).Expr));
-                    if (!wantValue)
-                    {
-                        c.Emit(new LoomNodeStatement { Call = call });
-                        return new Val(null, PackageScriptType.Void);
-                    }
-                    return new Val(Hoist(call, "removed", c, "removed"), PackageScriptType.Bool);
+                    c.Emit(new LoomNodeStatement { Call = call });
+                    return new Val(null, PackageScriptType.Void);
                 }
+                return new Val(Hoist(call, "removed", c, "removed"), PackageScriptType.Bool);
+            }
             case "Clear" when arguments.Count == 0:
                 c.Emit(new LoomNodeStatement { Call = Node("DictClear", sig, ("dictionary", dictionary.Expr)) });
                 return new Val(null, PackageScriptType.Void);
             case "ContainsKey" when arguments.Count == 1:
                 return new Val(Port(Node("DictContainsKey", sig, ("dictionary", dictionary.Expr), ("key", Arg(0, key).Expr)), "found"), PackageScriptType.Bool);
             case "TryGetValue" when arguments.Count == 2 && arguments[1].Modifier == "out":
-                {
-                    var read = Share(Node("DictGetKey", sig, ("dictionary", dictionary.Expr), ("key", Arg(0, key).Expr)), "entry");
-                    OutTo(arguments[1].Value, new Val(Port(read, "value"), value), value, c, line);
-                    return new Val(Port(read, "found"), PackageScriptType.Bool);
-                }
+            {
+                var read = Share(Node("DictGetKey", sig, ("dictionary", dictionary.Expr), ("key", Arg(0, key).Expr)), "entry");
+                OutTo(arguments[1].Value, new Val(Port(read, "value"), value), value, c, line);
+                return new Val(Port(read, "found"), PackageScriptType.Bool);
+            }
             case "GetKeys" when arguments.Count == 0:
                 return new Val(Port(Node("DictKeys", sig, ("dictionary", dictionary.Expr)), "keys"), PackageScriptType.ArrayOf(key));
             case "GetValues" when arguments.Count == 0:

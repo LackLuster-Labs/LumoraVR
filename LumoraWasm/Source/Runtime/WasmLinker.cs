@@ -56,26 +56,26 @@ public sealed class WasmLinker
         switch (import.Kind)
         {
             case WasmExternKind.Function:
-                {
-                    var function = (WasmFunction)value.Value;
-                    return function.Store == Store && function.Type.Equals(module.Types[import.TypeIndex]);
-                }
+            {
+                var function = (WasmFunction)value.Value;
+                return function.Store == Store && function.Type.Equals(module.Types[import.TypeIndex]);
+            }
             case WasmExternKind.Table:
-                {
-                    var table = (WasmTable)value.Value;
-                    return table.ElementType == import.Table.ElementType
-                        && new WasmSizeRange(table.Size, table.Max).Satisfies(import.Table.Size);
-                }
+            {
+                var table = (WasmTable)value.Value;
+                return table.ElementType == import.Table.ElementType
+                    && new WasmSizeRange(table.Size, table.Max).Satisfies(import.Table.Size);
+            }
             case WasmExternKind.Memory:
-                {
-                    var memory = (WasmMemory)value.Value;
-                    return new WasmSizeRange(memory.Pages, memory.MaxPages).Satisfies(import.Memory.Pages);
-                }
+            {
+                var memory = (WasmMemory)value.Value;
+                return new WasmSizeRange(memory.Pages, memory.MaxPages).Satisfies(import.Memory.Pages);
+            }
             default:
-                {
-                    var global = (WasmGlobal)value.Value;
-                    return global.Type == import.Global;
-                }
+            {
+                var global = (WasmGlobal)value.Value;
+                return global.Type == import.Global;
+            }
         }
     }
 }

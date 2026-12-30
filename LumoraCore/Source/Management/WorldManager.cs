@@ -561,13 +561,13 @@ public class WorldManager : IDisposable
             World fallbackWorld = null!;
             lock (_worldsLock)
             {
-                fallbackWorld = _worlds.Find(w => !w.IsDestroyed &&
-                                                  w.State == World.WorldState.Running &&
+                fallbackWorld = _worlds.Find(w => !w.IsDestroyed && 
+                                                  w.State == World.WorldState.Running && 
                                                   w.WorldName.Value == "LocalHome")!;
 
                 if (fallbackWorld == null)
                 {
-                    fallbackWorld = _worlds.Find(w => !w.IsDestroyed &&
+                    fallbackWorld = _worlds.Find(w => !w.IsDestroyed && 
                                                       w.State == World.WorldState.Running &&
                                                       w != disconnectedWorld)!;
                 }

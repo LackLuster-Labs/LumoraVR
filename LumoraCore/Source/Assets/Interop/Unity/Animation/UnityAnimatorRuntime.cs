@@ -666,17 +666,17 @@ public sealed class UnityAnimatorRuntime
                         value = e.Min + (float)_random.NextDouble() * (e.Max - e.Min);
                     break;
                 case UnityAnimatorController.DriverOperation.Copy:
+                {
+                    value = e.Source >= 0 ? Values[e.Source] : 0f;
+                    if (e.ConvertRange)
                     {
-                        value = e.Source >= 0 ? Values[e.Source] : 0f;
-                        if (e.ConvertRange)
-                        {
-                            float span = e.SourceMax - e.SourceMin;
-                            float at = MathF.Abs(span) > 1e-8f ? (value - e.SourceMin) / span : 0f;
-                            value = e.DestMin + at * (e.DestMax - e.DestMin);
-                        }
-                        truncate = true;
-                        break;
+                        float span = e.SourceMax - e.SourceMin;
+                        float at = MathF.Abs(span) > 1e-8f ? (value - e.SourceMin) / span : 0f;
+                        value = e.DestMin + at * (e.DestMax - e.DestMin);
                     }
+                    truncate = true;
+                    break;
+                }
                 default:
                     value = e.Value;
                     break;
@@ -729,23 +729,23 @@ public sealed class UnityAnimatorRuntime
         switch (tree.Type)
         {
             case 0:
+            {
+                float v = tree.Parameter >= 0 ? Values[tree.Parameter] : 0f;
+                var order = tree.Order;
+                if (v <= tree.Thresholds[order[0]]) { weights[order[0]] = 1f; return; }
+                for (int k = 1; k < order.Length; k++)
                 {
-                    float v = tree.Parameter >= 0 ? Values[tree.Parameter] : 0f;
-                    var order = tree.Order;
-                    if (v <= tree.Thresholds[order[0]]) { weights[order[0]] = 1f; return; }
-                    for (int k = 1; k < order.Length; k++)
-                    {
-                        float a = tree.Thresholds[order[k - 1]], b = tree.Thresholds[order[k]];
-                        if (v > b)
-                            continue;
-                        float t = b > a ? (v - a) / (b - a) : 1f;
-                        weights[order[k - 1]] = 1f - t;
-                        weights[order[k]] += t;
-                        return;
-                    }
-                    weights[order[^1]] = 1f;
+                    float a = tree.Thresholds[order[k - 1]], b = tree.Thresholds[order[k]];
+                    if (v > b)
+                        continue;
+                    float t = b > a ? (v - a) / (b - a) : 1f;
+                    weights[order[k - 1]] = 1f - t;
+                    weights[order[k]] += t;
                     return;
                 }
+                weights[order[^1]] = 1f;
+                return;
+            }
             case 1:
                 SimpleDirectional(tree, weights);
                 return;
@@ -754,18 +754,18 @@ public sealed class UnityAnimatorRuntime
                 Freeform(tree, weights);
                 return;
             case 4:
+            {
+                float total = 0f;
+                for (int i = 0; i < n; i++)
                 {
-                    float total = 0f;
-                    for (int i = 0; i < n; i++)
-                    {
-                        weights[i] = tree.Direct[i] >= 0 ? Values[tree.Direct[i]] : 0f;
-                        total += weights[i];
-                    }
-                    if (tree.Normalized && MathF.Abs(total) > 1e-6f)
-                        for (int i = 0; i < n; i++)
-                            weights[i] /= total;
-                    return;
+                    weights[i] = tree.Direct[i] >= 0 ? Values[tree.Direct[i]] : 0f;
+                    total += weights[i];
                 }
+                if (tree.Normalized && MathF.Abs(total) > 1e-6f)
+                    for (int i = 0; i < n; i++)
+                        weights[i] /= total;
+                return;
+            }
         }
     }
 

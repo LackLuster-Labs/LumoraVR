@@ -92,21 +92,21 @@ public class Light : ImplementableComponent, IPrimaryColorSource, ICustomInspect
     {
         base.OnInit();
 
-        LightColor.Value = new color(1f, 1f, 1f, 1f);
-        Intensity.Value = 1f;
-        Range.Value = 10f;
-        SpotAngle.Value = 60f;   // FULL cone, the hook halves it for godot
-        Shadows.Value = ShadowType.Hard;
-        ShadowStrength.Value = 1f;
+        LightColor.Value        = new color(1f, 1f, 1f, 1f);
+        Intensity.Value         = 1f;
+        Range.Value             = 10f;
+        SpotAngle.Value         = 60f;   // FULL cone, the hook halves it for godot
+        Shadows.Value           = ShadowType.Hard;
+        ShadowStrength.Value    = 1f;
         ShadowFadeDistance.Value = 0f;
-        ShadowBias.Value = DefaultShadowBias;
-        ShadowNormalBias.Value = DefaultShadowNormalBias;
+        ShadowBias.Value        = DefaultShadowBias;
+        ShadowNormalBias.Value  = DefaultShadowNormalBias;
         ShadowMaxDistance.Value = 40f;
-        ShadowSplits.Value = ShadowSplitMode.Two;
+        ShadowSplits.Value      = ShadowSplitMode.Two;
         DistanceFadeBegin.Value = 0f;
         DistanceFadeLength.Value = 0f;
-        RotationOffset.Value = floatQ.Identity;
-        CookieAspect.Value = 1f;
+        RotationOffset.Value    = floatQ.Identity;
+        CookieAspect.Value      = 1f;
     }
 
     // normal bias in shadow-map texels along the surface normal, both in renderer units

@@ -190,12 +190,12 @@ public sealed class ConvexDecomposer
         // filled cells never sit on the grid's edge, their 26 neighbours are always in it
         var around = new List<int>(26);
         for (int dz = -1; dz <= 1; dz++)
-            for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    if (dx != 0 || dy != 0 || dz != 0)
-                        around.Add(dx + dy * _nx + dz * _nxy);
-                }
+        for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            if (dx != 0 || dy != 0 || dz != 0)
+                around.Add(dx + dy * _nx + dz * _nxy);
+        }
         _around = around.ToArray();
         return true;
     }
@@ -263,18 +263,18 @@ public sealed class ConvexDecomposer
             }
 
             for (int z = z0; z <= z1; z++)
-                for (int y = y0; y <= y1; y++)
-                    for (int x = x0; x <= x1; x++)
-                    {
-                        var centre = new float3(x + 0.5f, y + 0.5f, z + 0.5f);
-                        if (!TouchesCell(a - centre, b - centre, c - centre))
-                            continue;
-                        int index = Index(x, y, z);
-                        _grid[index] = Shell;
-                        int count = Clip(a, b, c, x, y, z, polygon, scratch);
-                        for (int i = 0; i < count; i++)
-                            AddSample(bins, faceBins, cells, points, index, x, y, z, polygon[i]);
-                    }
+            for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                var centre = new float3(x + 0.5f, y + 0.5f, z + 0.5f);
+                if (!TouchesCell(a - centre, b - centre, c - centre))
+                    continue;
+                int index = Index(x, y, z);
+                _grid[index] = Shell;
+                int count = Clip(a, b, c, x, y, z, polygon, scratch);
+                for (int i = 0; i < count; i++)
+                    AddSample(bins, faceBins, cells, points, index, x, y, z, polygon[i]);
+            }
         }
 
         var cellArray = cells.ToArray();
@@ -516,19 +516,19 @@ public sealed class ConvexDecomposer
         var corners = new List<float3>();
         var middles = new List<float3>();
         for (int z = 0; z < spanZ; z++)
-            for (int y = 0; y < spanY; y++)
-            {
-                int row = y + z * spanY;
-                if (first[row] == int.MaxValue)
-                    continue;
-                float py = part.MinY + y, pz = part.MinZ + z, low = first[row], high = last[row] + 1f;
-                corners.Add(new float3(low, py, pz)); corners.Add(new float3(low, py + 1f, pz));
-                corners.Add(new float3(low, py, pz + 1f)); corners.Add(new float3(low, py + 1f, pz + 1f));
-                corners.Add(new float3(high, py, pz)); corners.Add(new float3(high, py + 1f, pz));
-                corners.Add(new float3(high, py, pz + 1f)); corners.Add(new float3(high, py + 1f, pz + 1f));
-                middles.Add(new float3(low + 0.5f, py + 0.5f, pz + 0.5f));
-                middles.Add(new float3(high - 0.5f, py + 0.5f, pz + 0.5f));
-            }
+        for (int y = 0; y < spanY; y++)
+        {
+            int row = y + z * spanY;
+            if (first[row] == int.MaxValue)
+                continue;
+            float py = part.MinY + y, pz = part.MinZ + z, low = first[row], high = last[row] + 1f;
+            corners.Add(new float3(low, py, pz)); corners.Add(new float3(low, py + 1f, pz));
+            corners.Add(new float3(low, py, pz + 1f)); corners.Add(new float3(low, py + 1f, pz + 1f));
+            corners.Add(new float3(high, py, pz)); corners.Add(new float3(high, py + 1f, pz));
+            corners.Add(new float3(high, py, pz + 1f)); corners.Add(new float3(high, py + 1f, pz + 1f));
+            middles.Add(new float3(low + 0.5f, py + 0.5f, pz + 0.5f));
+            middles.Add(new float3(high - 0.5f, py + 0.5f, pz + 0.5f));
+        }
         var hull = new List<float3>();
         var triangles = new List<int>();
         if (ConvexHullSolver.Solve(corners, 0f, hull, triangles) == ConvexHullSolver.Result.Volume)
@@ -567,32 +567,32 @@ public sealed class ConvexDecomposer
         const float Inside = 1e-3f;
         double room = 0;
         for (int z = part.MinZ; z <= part.MaxZ; z++)
-            for (int y = part.MinY; y <= part.MaxY; y++)
+        for (int y = part.MinY; y <= part.MaxY; y++)
+        {
+            float py = y + 0.5f, pz = z + 0.5f;
+            float low = float.MinValue, high = float.MaxValue;
+            bool empty = false;
+            for (int f = 0; f < faces && !empty; f++)
             {
-                float py = y + 0.5f, pz = z + 0.5f;
-                float low = float.MinValue, high = float.MaxValue;
-                bool empty = false;
-                for (int f = 0; f < faces && !empty; f++)
-                {
-                    var n = normals[f];
-                    float rest = offsets[f] - Inside - n.y * py - n.z * pz;
-                    if (MathF.Abs(n.x) < 1e-9f)
-                        empty = rest <= 0f;
-                    else if (n.x > 0f)
-                        high = MathF.Min(high, rest / n.x);
-                    else
-                        low = MathF.Max(low, rest / n.x);
-                }
-                if (empty || low >= high)
-                    continue;
-                int from = System.Math.Max((int)MathF.Ceiling(low - 0.5f), part.MinX);
-                int to = System.Math.Min((int)MathF.Floor(high - 0.5f), part.MaxX);
-                for (int x = from; x <= to; x++)
-                {
-                    if (_owner[Index(x, y, z)] != part.Id)
-                        room++;
-                }
+                var n = normals[f];
+                float rest = offsets[f] - Inside - n.y * py - n.z * pz;
+                if (MathF.Abs(n.x) < 1e-9f)
+                    empty = rest <= 0f;
+                else if (n.x > 0f)
+                    high = MathF.Min(high, rest / n.x);
+                else
+                    low = MathF.Max(low, rest / n.x);
             }
+            if (empty || low >= high)
+                continue;
+            int from = System.Math.Max((int)MathF.Ceiling(low - 0.5f), part.MinX);
+            int to = System.Math.Min((int)MathF.Floor(high - 0.5f), part.MaxX);
+            for (int x = from; x <= to; x++)
+            {
+                if (_owner[Index(x, y, z)] != part.Id)
+                    room++;
+            }
+        }
         return room;
     }
 
@@ -884,17 +884,17 @@ public sealed class ConvexDecomposer
         Rows(cells.ToArray(), minY, minZ, spanY, spanZ, first, last);
         var corners = new List<float3>();
         for (int z = 0; z < spanZ; z++)
-            for (int y = 0; y < spanY; y++)
-            {
-                int row = y + z * spanY;
-                if (first[row] == int.MaxValue)
-                    continue;
-                float py = minY + y, pz = minZ + z, low = first[row], high = last[row] + 1f;
-                corners.Add(new float3(low, py, pz)); corners.Add(new float3(low, py + 1f, pz));
-                corners.Add(new float3(low, py, pz + 1f)); corners.Add(new float3(low, py + 1f, pz + 1f));
-                corners.Add(new float3(high, py, pz)); corners.Add(new float3(high, py + 1f, pz));
-                corners.Add(new float3(high, py, pz + 1f)); corners.Add(new float3(high, py + 1f, pz + 1f));
-            }
+        for (int y = 0; y < spanY; y++)
+        {
+            int row = y + z * spanY;
+            if (first[row] == int.MaxValue)
+                continue;
+            float py = minY + y, pz = minZ + z, low = first[row], high = last[row] + 1f;
+            corners.Add(new float3(low, py, pz)); corners.Add(new float3(low, py + 1f, pz));
+            corners.Add(new float3(low, py, pz + 1f)); corners.Add(new float3(low, py + 1f, pz + 1f));
+            corners.Add(new float3(high, py, pz)); corners.Add(new float3(high, py + 1f, pz));
+            corners.Add(new float3(high, py, pz + 1f)); corners.Add(new float3(high, py + 1f, pz + 1f));
+        }
         var hull = new List<float3>();
         var triangles = new List<int>();
         double volume = ConvexHullSolver.Solve(corners, 0f, hull, triangles) == ConvexHullSolver.Result.Volume
@@ -963,24 +963,24 @@ public sealed class ConvexDecomposer
             Part? bestA = null, bestB = null;
             double bestCost = double.PositiveInfinity;
             for (int i = 0; i < parts.Count; i++)
-                for (int j = i + 1; j < parts.Count; j++)
+            for (int j = i + 1; j < parts.Count; j++)
+            {
+                Part a = parts[i], b = parts[j];
+                if (a.Room > allowed || b.Room > allowed || Gap(a, b) > 1f || refused.Contains((a.Id, b.Id)))
+                    continue;
+                points.Clear();
+                points.AddRange(a.Hull);
+                points.AddRange(b.Hull);
+                if (ConvexHullSolver.Solve(points, 0f, hull, triangles) != ConvexHullSolver.Result.Volume)
+                    continue;
+                double cost = Volume(hull, triangles) - a.HullVolume - b.HullVolume;
+                if (cost < bestCost)
                 {
-                    Part a = parts[i], b = parts[j];
-                    if (a.Room > allowed || b.Room > allowed || Gap(a, b) > 1f || refused.Contains((a.Id, b.Id)))
-                        continue;
-                    points.Clear();
-                    points.AddRange(a.Hull);
-                    points.AddRange(b.Hull);
-                    if (ConvexHullSolver.Solve(points, 0f, hull, triangles) != ConvexHullSolver.Result.Volume)
-                        continue;
-                    double cost = Volume(hull, triangles) - a.HullVolume - b.HullVolume;
-                    if (cost < bestCost)
-                    {
-                        bestCost = cost;
-                        bestA = a;
-                        bestB = b;
-                    }
+                    bestCost = cost;
+                    bestA = a;
+                    bestB = b;
                 }
+            }
             if (bestA == null || bestB == null || bestCost > allowed * Rejoins)
                 return joined;
 

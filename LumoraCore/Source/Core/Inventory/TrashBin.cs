@@ -10,8 +10,8 @@ namespace Lumora.Core;
 // holds deleted objects until the authority confirms, so a rejected delete can be restored
 public class TrashBin
 {
-    private readonly Dictionary<RefID, TrashEntry> _trashedElements = new();
-    private readonly World _world;
+	private readonly Dictionary<RefID, TrashEntry> _trashedElements = new();
+	private readonly World _world;
 
     public double TrashRetentionTime { get; set; } = 60.0; // seconds
 
@@ -25,26 +25,26 @@ public class TrashBin
         if (element == null || element.IsDestroyed)
             return;
 
-        var entry = new TrashEntry
-        {
-            Element = element,
-            TrashedTime = _world.TotalTime,
-            RefID = element.ReferenceID
-        };
+		var entry = new TrashEntry
+		{
+			Element = element,
+			TrashedTime = _world.TotalTime,
+			RefID = element.ReferenceID
+		};
 
-        _trashedElements[element.ReferenceID] = entry;
+		_trashedElements[element.ReferenceID] = entry;
 
-        LumoraLogger.Debug($"Moved element {element.ReferenceID} to trash");
-    }
+		LumoraLogger.Debug($"Moved element {element.ReferenceID} to trash");
+	}
 
-    // when the authority rejects the deletion
-    public bool RestoreFromTrash(RefID refID)
-    {
-        if (!_trashedElements.TryGetValue(refID, out var entry))
-        {
-            LumoraLogger.Warn($"Cannot restore {refID} - not in trash");
-            return false;
-        }
+	// when the authority rejects the deletion
+	public bool RestoreFromTrash(RefID refID)
+	{
+		if (!_trashedElements.TryGetValue(refID, out var entry))
+		{
+			LumoraLogger.Warn($"Cannot restore {refID} - not in trash");
+			return false;
+		}
 
         _trashedElements.Remove(refID);
 
@@ -61,13 +61,13 @@ public class TrashBin
         return true;
     }
 
-    // authority confirmed the deletion
-    public void PermanentlyDelete(RefID refID)
-    {
-        if (!_trashedElements.TryGetValue(refID, out var entry))
-        {
-            return; // already deleted
-        }
+	// authority confirmed the deletion
+	public void PermanentlyDelete(RefID refID)
+	{
+		if (!_trashedElements.TryGetValue(refID, out var entry))
+		{
+			return; // already deleted
+		}
 
         _trashedElements.Remove(refID);
 
@@ -83,11 +83,11 @@ public class TrashBin
         LumoraLogger.Debug($"Permanently deleted element {refID}");
     }
 
-    // call periodically from World._Process
-    public void Update()
-    {
-        var currentTime = _world.TotalTime;
-        var toRemove = new List<RefID>();
+	// call periodically from World._Process
+	public void Update()
+	{
+		var currentTime = _world.TotalTime;
+		var toRemove = new List<RefID>();
 
         foreach (var kvp in _trashedElements)
         {
@@ -107,10 +107,10 @@ public class TrashBin
         }
     }
 
-    public bool IsInTrash(RefID refID)
-    {
-        return _trashedElements.ContainsKey(refID);
-    }
+	public bool IsInTrash(RefID refID)
+	{
+		return _trashedElements.ContainsKey(refID);
+	}
 
     public void Clear()
     {
@@ -147,8 +147,8 @@ public class TrashBin
 
 internal class TrashEntry
 {
-    public IWorldElement Element { get; set; } = null!;
-    public RefID RefID { get; set; }
-    public double TrashedTime { get; set; }
+	public IWorldElement Element { get; set; } = null!;
+	public RefID RefID { get; set; }
+	public double TrashedTime { get; set; }
 }
 

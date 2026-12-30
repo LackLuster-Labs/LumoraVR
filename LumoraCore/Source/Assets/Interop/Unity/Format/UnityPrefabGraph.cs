@@ -778,29 +778,29 @@ public sealed class UnityPrefabGraph
         switch (node)
         {
             case UnityMap map:
+            {
+                if (map["fileID"] is UnityScalar id && map["guid"] is not { Text.Length: > 0 }
+                    && long.TryParse(id.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long local) && local != 0)
                 {
-                    if (map["fileID"] is UnityScalar id && map["guid"] is not { Text.Length: > 0 }
-                        && long.TryParse(id.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long local) && local != 0)
-                    {
-                        var copy = new UnityMap();
-                        foreach (var pair in map.Entries)
-                            copy.Entries.Add(pair.Key == "fileID"
-                                ? new KeyValuePair<string, UnityNode>("fileID", new UnityScalar(scope.Global(local).ToString(CultureInfo.InvariantCulture)))
-                                : pair);
-                        return copy;
-                    }
-                    var clone = new UnityMap();
+                    var copy = new UnityMap();
                     foreach (var pair in map.Entries)
-                        clone.Entries.Add(new KeyValuePair<string, UnityNode>(pair.Key, CloneNode(pair.Value, scope)));
-                    return clone;
+                        copy.Entries.Add(pair.Key == "fileID"
+                            ? new KeyValuePair<string, UnityNode>("fileID", new UnityScalar(scope.Global(local).ToString(CultureInfo.InvariantCulture)))
+                            : pair);
+                    return copy;
                 }
+                var clone = new UnityMap();
+                foreach (var pair in map.Entries)
+                    clone.Entries.Add(new KeyValuePair<string, UnityNode>(pair.Key, CloneNode(pair.Value, scope)));
+                return clone;
+            }
             case UnitySeq seq:
-                {
-                    var clone = new UnitySeq();
-                    foreach (var item in seq.Items)
-                        clone.Items.Add(CloneNode(item, scope));
-                    return clone;
-                }
+            {
+                var clone = new UnitySeq();
+                foreach (var item in seq.Items)
+                    clone.Items.Add(CloneNode(item, scope));
+                return clone;
+            }
             default:
                 return node;
         }

@@ -2003,28 +2003,28 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         switch (c.State)
         {
             case ContactClear when c.Epoch == _clearEpoch:
-                {
-                    float travelled = float3.Distance(position, c.QueriedAt) + (_nearMotion - c.MotionAtQuery);
-                    if (travelled < c.Clearance)
-                        return false;
-                    break;
-                }
+            {
+                float travelled = float3.Distance(position, c.QueriedAt) + (_nearMotion - c.MotionAtQuery);
+                if (travelled < c.Clearance)
+                    return false;
+                break;
+            }
             case ContactSurface when c.Epoch == _surfaceEpoch && _stepIndex - c.Step < SurfaceRefreshSteps:
+            {
+                var offset = position - c.QueriedAt;
+                float along = float3.Dot(offset, c.Normal);
+                var slide = offset - c.Normal * along;
+                float limit = radius * SurfaceSlideFraction;
+                if (slide.LengthSquared < limit * limit)
                 {
-                    var offset = position - c.QueriedAt;
-                    float along = float3.Dot(offset, c.Normal);
-                    var slide = offset - c.Normal * along;
-                    float limit = radius * SurfaceSlideFraction;
-                    if (slide.LengthSquared < limit * limit)
-                    {
-                        float depth = float3.Dot(position - c.Point, c.Normal);
-                        if (depth >= radius)
-                            return false;
-                        position += c.Normal * (radius - depth);
-                        return true;
-                    }
-                    break;
+                    float depth = float3.Dot(position - c.Point, c.Normal);
+                    if (depth >= radius)
+                        return false;
+                    position += c.Normal * (radius - depth);
+                    return true;
                 }
+                break;
+            }
         }
         return QueryWorld(index, ref c, ref position, radius);
     }

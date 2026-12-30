@@ -270,25 +270,25 @@ public static class UnityMaterialBuilder
         switch (family)
         {
             case UnityShaderFamily.Poiyomi:
-                {
-                    bool adjust = mat.Floats.TryGetValue("_MainColorAdjustToggle", out var on) ? on > 0.5f : mat.Floats.ContainsKey("_MainHueShift");
-                    if (!adjust)
-                        return (0f, 0f);
-                    bool hueOn = !mat.Floats.TryGetValue("_MainHueShiftToggle", out var hueToggle) || hueToggle > 0.5f;
-                    float hue = hueOn ? mat.Float("_MainHueShift", 0f) : 0f;
-                    return (hue - MathF.Floor(hue), System.Math.Clamp(mat.Float("_Saturation", 0f), -1f, 1f));
-                }
+            {
+                bool adjust = mat.Floats.TryGetValue("_MainColorAdjustToggle", out var on) ? on > 0.5f : mat.Floats.ContainsKey("_MainHueShift");
+                if (!adjust)
+                    return (0f, 0f);
+                bool hueOn = !mat.Floats.TryGetValue("_MainHueShiftToggle", out var hueToggle) || hueToggle > 0.5f;
+                float hue = hueOn ? mat.Float("_MainHueShift", 0f) : 0f;
+                return (hue - MathF.Floor(hue), System.Math.Clamp(mat.Float("_Saturation", 0f), -1f, 1f));
+            }
             case UnityShaderFamily.LilToon when mat.FirstColor("_MainTexHSVG") is { } hsvg:
-                {
-                    float hue = hsvg.r;
-                    return (hue - MathF.Floor(hue), System.Math.Clamp(hsvg.g - 1f, -1f, 1f));
-                }
+            {
+                float hue = hsvg.r;
+                return (hue - MathF.Floor(hue), System.Math.Clamp(hsvg.g - 1f, -1f, 1f));
+            }
             case UnityShaderFamily.ToonStandard when mat.ValidKeywords.Contains("USE_HUE_SHIFT"):
-                {
-                    // radians in the shader, turns here
-                    float hue = mat.Float("_HueShift", 0f) / (2f * MathF.PI);
-                    return (hue - MathF.Floor(hue), 0f);
-                }
+            {
+                // radians in the shader, turns here
+                float hue = mat.Float("_HueShift", 0f) / (2f * MathF.PI);
+                return (hue - MathF.Floor(hue), 0f);
+            }
             default:
                 return (0f, 0f);
         }

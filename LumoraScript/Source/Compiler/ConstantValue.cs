@@ -97,54 +97,54 @@ internal sealed class ConstantValue
                 constant = new(type, value.Number, -1);
                 return true;
             case ScriptTypeKind.Vector when value.Kind == GraphValueKind.Numbers:
+            {
+                if (value.Numbers.Length != type.LaneCount)
                 {
-                    if (value.Numbers.Length != type.LaneCount)
+                    error = $"{type.Name} takes {type.LaneCount} numbers, not {value.Numbers.Length}";
+                    return false;
+                }
+                var boxed = Activator.CreateInstance(type.ClrType)!;
+                for (int i = 0; i < type.Leaves.Length; i++)
+                {
+                    var leaf = type.Leaves[i];
+                    double number = value.Numbers[i];
+                    object lane;
+                    if (leaf.ClrType == typeof(float))
                     {
-                        error = $"{type.Name} takes {type.LaneCount} numbers, not {value.Numbers.Length}";
-                        return false;
+                        lane = (float)number;
                     }
-                    var boxed = Activator.CreateInstance(type.ClrType)!;
-                    for (int i = 0; i < type.Leaves.Length; i++)
+                    else if (leaf.ClrType == typeof(double))
                     {
-                        var leaf = type.Leaves[i];
-                        double number = value.Numbers[i];
-                        object lane;
-                        if (leaf.ClrType == typeof(float))
+                        lane = number;
+                    }
+                    else if (leaf.ClrType == typeof(bool))
+                    {
+                        if (number is not (0d or 1d))
                         {
-                            lane = (float)number;
-                        }
-                        else if (leaf.ClrType == typeof(double))
-                        {
-                            lane = number;
-                        }
-                        else if (leaf.ClrType == typeof(bool))
-                        {
-                            if (number is not (0d or 1d))
-                            {
-                                error = $"{type.Name} takes 0 or 1 for each of its flags";
-                                return false;
-                            }
-                            lane = number == 1d;
-                        }
-                        else if (number != Math.Floor(number) || (leaf.ClrType == typeof(int) && (number < int.MinValue || number > int.MaxValue))
-                                 || Math.Abs(number) > 9007199254740992d)
-                        {
-                            error = $"{type.Name} takes whole numbers";
+                            error = $"{type.Name} takes 0 or 1 for each of its flags";
                             return false;
                         }
-                        else if (leaf.ClrType == typeof(int))
-                        {
-                            lane = (int)number;
-                        }
-                        else
-                        {
-                            lane = (long)number;
-                        }
-                        leaf.Set(boxed, lane);
+                        lane = number == 1d;
                     }
-                    constant = new(type, boxed, -1);
-                    return true;
+                    else if (number != Math.Floor(number) || (leaf.ClrType == typeof(int) && (number < int.MinValue || number > int.MaxValue))
+                             || Math.Abs(number) > 9007199254740992d)
+                    {
+                        error = $"{type.Name} takes whole numbers";
+                        return false;
+                    }
+                    else if (leaf.ClrType == typeof(int))
+                    {
+                        lane = (int)number;
+                    }
+                    else
+                    {
+                        lane = (long)number;
+                    }
+                    leaf.Set(boxed, lane);
                 }
+                constant = new(type, boxed, -1);
+                return true;
+            }
             case ScriptTypeKind.Coded:
                 if (value.Kind is GraphValueKind.String or GraphValueKind.Number && type.Codec!.TryFromGraph(value, out var decoded))
                 {
@@ -165,19 +165,19 @@ internal sealed class ConstantValue
                 error = $"'{value.String}' is not a whole address";
                 return false;
             case ScriptTypeKind.Handle when type.ClrType == typeof(ScriptBigInt) && value.Kind is GraphValueKind.String or GraphValueKind.Number:
+            {
+                // a big integer comes as digits or as a whole number the document holds exactly, |n| <= 2^53
+                string? digits = value.Kind == GraphValueKind.String ? value.String
+                    : value.Number == Math.Floor(value.Number) && Math.Abs(value.Number) <= 9007199254740992d
+                        ? ((long)value.Number).ToString(CultureInfo.InvariantCulture) : null;
+                if (digits != null && ScriptBigInt.TryParse(digits, out var number))
                 {
-                    // a big integer comes as digits or as a whole number the document holds exactly, |n| <= 2^53
-                    string? digits = value.Kind == GraphValueKind.String ? value.String
-                        : value.Number == Math.Floor(value.Number) && Math.Abs(value.Number) <= 9007199254740992d
-                            ? ((long)value.Number).ToString(CultureInfo.InvariantCulture) : null;
-                    if (digits != null && ScriptBigInt.TryParse(digits, out var number))
-                    {
-                        constant = new(type, number, -1);
-                        return true;
-                    }
-                    error = $"{value} is not a whole number a big integer holds";
-                    return false;
+                    constant = new(type, number, -1);
+                    return true;
                 }
+                error = $"{value} is not a whole number a big integer holds";
+                return false;
+            }
             case ScriptTypeKind.Handle when value.Kind == GraphValueKind.Binding:
                 constant = new(type, null, value.Binding);
                 return true;

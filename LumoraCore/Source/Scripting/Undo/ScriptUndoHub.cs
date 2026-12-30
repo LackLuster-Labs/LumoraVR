@@ -95,7 +95,7 @@ public sealed class ScriptUndoHub
             live--;
         }
         // dropped batches wait for the owner's machine to release them, bounded in case it never does
-        for (int i = 0; i < list.Count && list.Count >= 2 * MaxHeldPerPerson;)
+        for (int i = 0; i < list.Count && list.Count >= 2 * MaxHeldPerPerson; )
         {
             if (list[i].Dropped)
                 Let(list, i);

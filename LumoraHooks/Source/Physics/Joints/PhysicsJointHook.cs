@@ -196,17 +196,17 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>, IBodyStep
         switch (joint)
         {
             case LumoraHingeJoint hinge:
-                {
-                    bool limited = hinge.UseLimits.Value && hinge.LowerAngle.Value <= hinge.UpperAngle.Value;
-                    Hinge(0, PhysicsServer3D.HingeJointParam.LimitLower, limited ? -hinge.UpperAngle.Value * Radians : -MathF.PI);
-                    Hinge(1, PhysicsServer3D.HingeJointParam.LimitUpper, limited ? -hinge.LowerAngle.Value * Radians : MathF.PI);
-                    HingeFlag(2, PhysicsServer3D.HingeJointFlag.UseLimit, limited);
-                    Hinge(3, PhysicsServer3D.HingeJointParam.MotorTargetVelocity, -hinge.MotorSpeed.Value * Radians);
-                    // the engine takes the most torque as an impulse over one step
-                    Hinge(4, PhysicsServer3D.HingeJointParam.MotorMaxImpulse, MathF.Max(0f, hinge.MotorTorque.Value) / global::Godot.Engine.PhysicsTicksPerSecond);
-                    HingeFlag(5, PhysicsServer3D.HingeJointFlag.EnableMotor, hinge.UseMotor.Value);
-                    break;
-                }
+            {
+                bool limited = hinge.UseLimits.Value && hinge.LowerAngle.Value <= hinge.UpperAngle.Value;
+                Hinge(0, PhysicsServer3D.HingeJointParam.LimitLower, limited ? -hinge.UpperAngle.Value * Radians : -MathF.PI);
+                Hinge(1, PhysicsServer3D.HingeJointParam.LimitUpper, limited ? -hinge.LowerAngle.Value * Radians : MathF.PI);
+                HingeFlag(2, PhysicsServer3D.HingeJointFlag.UseLimit, limited);
+                Hinge(3, PhysicsServer3D.HingeJointParam.MotorTargetVelocity, -hinge.MotorSpeed.Value * Radians);
+                // the engine takes the most torque as an impulse over one step
+                Hinge(4, PhysicsServer3D.HingeJointParam.MotorMaxImpulse, MathF.Max(0f, hinge.MotorTorque.Value) / global::Godot.Engine.PhysicsTicksPerSecond);
+                HingeFlag(5, PhysicsServer3D.HingeJointFlag.EnableMotor, hinge.UseMotor.Value);
+                break;
+            }
             case FixedJoint:
                 Hinge(0, PhysicsServer3D.HingeJointParam.LimitLower, 0f);
                 Hinge(1, PhysicsServer3D.HingeJointParam.LimitUpper, 0f);

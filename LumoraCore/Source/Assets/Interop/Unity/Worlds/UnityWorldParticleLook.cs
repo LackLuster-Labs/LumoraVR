@@ -144,45 +144,45 @@ internal static class UnityWorldParticleLook
                 case QuadMesh:
                     return null;
                 case PlaneMesh:
-                    {
-                        // the file's plane is ten metres a side lying flat, its face up
-                        var plane = slot.AttachComponent<Lumora.Core.Components.Meshes.QuadMesh>();
-                        plane.Size.Value = new float2(10f, 10f);
-                        plane.Rotation.Value = floatQ.AxisAngle(float3.Right, -MathF.PI * 0.5f);
-                        plane.DoubleSided.Value = true;
-                        shape = plane;
-                        break;
-                    }
+                {
+                    // the file's plane is ten metres a side lying flat, its face up
+                    var plane = slot.AttachComponent<Lumora.Core.Components.Meshes.QuadMesh>();
+                    plane.Size.Value = new float2(10f, 10f);
+                    plane.Rotation.Value = floatQ.AxisAngle(float3.Right, -MathF.PI * 0.5f);
+                    plane.DoubleSided.Value = true;
+                    shape = plane;
+                    break;
+                }
                 case CubeMesh:
-                    {
-                        var box = slot.AttachComponent<BoxMesh>();
-                        box.Size.Value = float3.One;
-                        shape = box;
-                        break;
-                    }
+                {
+                    var box = slot.AttachComponent<BoxMesh>();
+                    box.Size.Value = float3.One;
+                    shape = box;
+                    break;
+                }
                 case SphereMesh:
-                    {
-                        var sphere = slot.AttachComponent<Lumora.Core.Components.Meshes.SphereMesh>();
-                        sphere.Radius.Value = 0.5f;
-                        shape = sphere;
-                        break;
-                    }
+                {
+                    var sphere = slot.AttachComponent<Lumora.Core.Components.Meshes.SphereMesh>();
+                    sphere.Radius.Value = 0.5f;
+                    shape = sphere;
+                    break;
+                }
                 case CylinderMesh:
-                    {
-                        var cylinder = slot.AttachComponent<Lumora.Core.Components.Meshes.CylinderMesh>();
-                        cylinder.Radius.Value = 0.5f;
-                        cylinder.Height.Value = 2f;
-                        shape = cylinder;
-                        break;
-                    }
+                {
+                    var cylinder = slot.AttachComponent<Lumora.Core.Components.Meshes.CylinderMesh>();
+                    cylinder.Radius.Value = 0.5f;
+                    cylinder.Height.Value = 2f;
+                    shape = cylinder;
+                    break;
+                }
                 case CapsuleMesh:
-                    {
-                        var capsule = slot.AttachComponent<Lumora.Core.Components.Meshes.CapsuleMesh>();
-                        capsule.Radius.Value = 0.5f;
-                        capsule.Height.Value = 2f;
-                        shape = capsule;
-                        break;
-                    }
+                {
+                    var capsule = slot.AttachComponent<Lumora.Core.Components.Meshes.CapsuleMesh>();
+                    capsule.Radius.Value = 0.5f;
+                    capsule.Height.Value = 2f;
+                    shape = capsule;
+                    break;
+                }
             }
         }
         else if (reference.Guid is { Length: > 0 } guid)

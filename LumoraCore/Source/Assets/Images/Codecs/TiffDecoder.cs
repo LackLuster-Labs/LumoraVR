@@ -397,11 +397,11 @@ public static class TiffDecoder
         switch (compression)
         {
             case 1:
-                {
-                    int n = System.Math.Min(length, dst.Length);
-                    source.AsSpan(start, n).CopyTo(dst);
-                    return n;
-                }
+            {
+                int n = System.Math.Min(length, dst.Length);
+                source.AsSpan(start, n).CopyTo(dst);
+                return n;
+            }
             case 5:
                 return lzw!.Decode(source.AsSpan(start, length), dst);
             case 32773:
@@ -609,23 +609,23 @@ public static class TiffDecoder
         switch (sampleBytes)
         {
             case 2:
-                {
-                    var s = MemoryMarshal.Cast<byte, ushort>(buf);
-                    BinaryPrimitives.ReverseEndianness(s, s);
-                    break;
-                }
+            {
+                var s = MemoryMarshal.Cast<byte, ushort>(buf);
+                BinaryPrimitives.ReverseEndianness(s, s);
+                break;
+            }
             case 4:
-                {
-                    var s = MemoryMarshal.Cast<byte, uint>(buf);
-                    BinaryPrimitives.ReverseEndianness(s, s);
-                    break;
-                }
+            {
+                var s = MemoryMarshal.Cast<byte, uint>(buf);
+                BinaryPrimitives.ReverseEndianness(s, s);
+                break;
+            }
             case 8:
-                {
-                    var s = MemoryMarshal.Cast<byte, ulong>(buf);
-                    BinaryPrimitives.ReverseEndianness(s, s);
-                    break;
-                }
+            {
+                var s = MemoryMarshal.Cast<byte, ulong>(buf);
+                BinaryPrimitives.ReverseEndianness(s, s);
+                break;
+            }
         }
     }
 
@@ -643,26 +643,26 @@ public static class TiffDecoder
                         row[i] += row[i - stride];
                     break;
                 case 2:
-                    {
-                        var s = MemoryMarshal.Cast<byte, ushort>(row);
-                        for (int i = stride; i < n; i++)
-                            s[i] += s[i - stride];
-                        break;
-                    }
+                {
+                    var s = MemoryMarshal.Cast<byte, ushort>(row);
+                    for (int i = stride; i < n; i++)
+                        s[i] += s[i - stride];
+                    break;
+                }
                 case 4:
-                    {
-                        var s = MemoryMarshal.Cast<byte, uint>(row);
-                        for (int i = stride; i < n; i++)
-                            s[i] += s[i - stride];
-                        break;
-                    }
+                {
+                    var s = MemoryMarshal.Cast<byte, uint>(row);
+                    for (int i = stride; i < n; i++)
+                        s[i] += s[i - stride];
+                    break;
+                }
                 case 8:
-                    {
-                        var s = MemoryMarshal.Cast<byte, ulong>(row);
-                        for (int i = stride; i < n; i++)
-                            s[i] += s[i - stride];
-                        break;
-                    }
+                {
+                    var s = MemoryMarshal.Cast<byte, ulong>(row);
+                    for (int i = stride; i < n; i++)
+                        s[i] += s[i - stride];
+                    break;
+                }
             }
         }
     }

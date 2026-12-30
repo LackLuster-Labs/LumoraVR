@@ -27,16 +27,16 @@ public static class TouchUserFilterExtensions
                 return true;
 
             case TouchUserFilter.ActiveUserOnly:
-                {
-                    var wearer = ResolveSlot(element)?.ActiveUserRoot?.ActiveUser;
-                    return wearer == null || wearer == user;
-                }
+            {
+                var wearer = ResolveSlot(element)?.ActiveUserRoot?.ActiveUser;
+                return wearer == null || wearer == user;
+            }
 
             case TouchUserFilter.OwnerOnly:
-                {
-                    var owner = ResolveOwner(element);
-                    return owner != null && owner == user;
-                }
+            {
+                var owner = ResolveOwner(element);
+                return owner != null && owner == user;
+            }
 
             default:
                 return false;

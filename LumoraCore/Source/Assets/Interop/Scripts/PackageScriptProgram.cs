@@ -148,23 +148,23 @@ public sealed class PackageScriptProgram
             case PackageScriptExpressionKind.Cast when value.Left != null:
                 return EnumConstant(value.Left, known);
             case PackageScriptExpressionKind.Binary when value.Left != null && value.Right != null:
+            {
+                var a = EnumConstant(value.Left, known);
+                var b = EnumConstant(value.Right, known);
+                if (a == null || b == null)
+                    return null;
+                return value.Text switch
                 {
-                    var a = EnumConstant(value.Left, known);
-                    var b = EnumConstant(value.Right, known);
-                    if (a == null || b == null)
-                        return null;
-                    return value.Text switch
-                    {
-                        "|" => a | b,
-                        "&" => a & b,
-                        "<<" => a << b,
-                        ">>" => a >> b,
-                        "+" => a + b,
-                        "-" => a - b,
-                        "*" => a * b,
-                        _ => null,
-                    };
-                }
+                    "|" => a | b,
+                    "&" => a & b,
+                    "<<" => a << b,
+                    ">>" => a >> b,
+                    "+" => a + b,
+                    "-" => a - b,
+                    "*" => a * b,
+                    _ => null,
+                };
+            }
         }
         return null;
     }

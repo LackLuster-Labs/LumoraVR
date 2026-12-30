@@ -462,12 +462,12 @@ internal sealed class UnityWorldScripts
             case double[] lanes:
                 return PackageScriptValue.Of(lanes);
             case List<object?> items:
-                {
-                    var list = new PackageScriptValue { Kind = PackageScriptValueKind.List };
-                    for (int i = 0; i < items.Count; i++)
-                        list.Items.Add(TableValue(scene, found, items[i], objects, key + "[" + i.ToString(CultureInfo.InvariantCulture) + "]"));
-                    return list;
-                }
+            {
+                var list = new PackageScriptValue { Kind = PackageScriptValueKind.List };
+                for (int i = 0; i < items.Count; i++)
+                    list.Items.Add(TableValue(scene, found, items[i], objects, key + "[" + i.ToString(CultureInfo.InvariantCulture) + "]"));
+                return list;
+            }
         }
         return PackageScriptValue.Nothing;
     }
@@ -629,38 +629,38 @@ internal sealed class UnityWorldScripts
         switch (raw)
         {
             case UnitySeq seq:
-                {
-                    var list = new PackageScriptValue { Kind = PackageScriptValueKind.List };
-                    for (int i = 0; i < seq.Items.Count; i++)
-                        list.Items.Add(Value(scene, found, seq.Items[i], key + "[" + i.ToString(CultureInfo.InvariantCulture) + "]"));
-                    return list;
-                }
+            {
+                var list = new PackageScriptValue { Kind = PackageScriptValueKind.List };
+                for (int i = 0; i < seq.Items.Count; i++)
+                    list.Items.Add(Value(scene, found, seq.Items[i], key + "[" + i.ToString(CultureInfo.InvariantCulture) + "]"));
+                return list;
+            }
             case UnityMap map:
+            {
+                if (map["fileID"] != null)
                 {
-                    if (map["fileID"] != null)
-                    {
-                        var reference = map.Ref;
-                        if (!string.IsNullOrEmpty(reference.Guid))
-                            return AssetValue(found, key, reference.Guid!, reference.FileId);
-                        if (reference.FileId == 0)
-                            return PackageScriptValue.To(null);
-                        var target = scene.NodeOfReference(reference.FileId);
-                        found.References[key] = target;
-                        found.ComponentIds[key] = reference.FileId;
-                        if (target != null)
-                            target.Scripted = true;
-                        return PackageScriptValue.To(key);
-                    }
-                    if (map["m_Bits"] is { } bits)
-                        return PackageScriptValue.Of((double)bits.Long());
-                    // a web address is kept as its text
-                    if (map["url"] is UnityScalar address)
-                        return PackageScriptValue.Of(address.Value);
-                    var lanes = Lanes(map, "x", "y", "z", "w") ?? Lanes(map, "r", "g", "b", "a");
-                    if (lanes != null)
-                        return PackageScriptValue.Of(lanes);
-                    return PackageScriptValue.Nothing;
+                    var reference = map.Ref;
+                    if (!string.IsNullOrEmpty(reference.Guid))
+                        return AssetValue(found, key, reference.Guid!, reference.FileId);
+                    if (reference.FileId == 0)
+                        return PackageScriptValue.To(null);
+                    var target = scene.NodeOfReference(reference.FileId);
+                    found.References[key] = target;
+                    found.ComponentIds[key] = reference.FileId;
+                    if (target != null)
+                        target.Scripted = true;
+                    return PackageScriptValue.To(key);
                 }
+                if (map["m_Bits"] is { } bits)
+                    return PackageScriptValue.Of((double)bits.Long());
+                // a web address is kept as its text
+                if (map["url"] is UnityScalar address)
+                    return PackageScriptValue.Of(address.Value);
+                var lanes = Lanes(map, "x", "y", "z", "w") ?? Lanes(map, "r", "g", "b", "a");
+                if (lanes != null)
+                    return PackageScriptValue.Of(lanes);
+                return PackageScriptValue.Nothing;
+            }
             case UnityScalar scalar:
                 return PackageScriptValue.Of(scalar.Value);
         }

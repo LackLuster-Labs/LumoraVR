@@ -47,15 +47,15 @@ public sealed class FluidStainPoolHook : ComponentHook<FluidStainPool>
         const int Size = 64;
         var image = Image.CreateEmpty(Size, Size, false, Image.Format.Rgba8);
         for (int y = 0; y < Size; y++)
-            for (int x = 0; x < Size; x++)
-            {
-                float dx = (x + 0.5f) / Size * 2f - 1f, dy = (y + 0.5f) / Size * 2f - 1f;
-                float angle = MathF.Atan2(dy, dx);
-                float edge = 0.8f + 0.08f * MathF.Sin(angle * 5f) + 0.05f * MathF.Sin(angle * 9f + 1.3f);
-                float r = MathF.Sqrt(dx * dx + dy * dy) / edge;
-                float alpha = Math.Clamp((1f - r) / 0.35f, 0f, 1f);
-                image.SetPixel(x, y, new Color(1f, 1f, 1f, alpha * alpha));
-            }
+        for (int x = 0; x < Size; x++)
+        {
+            float dx = (x + 0.5f) / Size * 2f - 1f, dy = (y + 0.5f) / Size * 2f - 1f;
+            float angle = MathF.Atan2(dy, dx);
+            float edge = 0.8f + 0.08f * MathF.Sin(angle * 5f) + 0.05f * MathF.Sin(angle * 9f + 1.3f);
+            float r = MathF.Sqrt(dx * dx + dy * dy) / edge;
+            float alpha = Math.Clamp((1f - r) / 0.35f, 0f, 1f);
+            image.SetPixel(x, y, new Color(1f, 1f, 1f, alpha * alpha));
+        }
         _stainTexture = ImageTexture.CreateFromImage(image);
         return _stainTexture;
     }

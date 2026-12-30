@@ -364,148 +364,148 @@ internal static class WasmJit
                     il.Emit(OpCodes.Brfalse, _labels[ins.B]);
                     return;
                 case WasmIrOp.BrTable:
-                    {
-                        // at or past the last entry takes the last, same clamp as the interpreter
-                        var targets = new Label[ins.C];
-                        for (int i = 0; i < ins.C; i++)
-                            targets[i] = _labels[_f.BranchTable[ins.B + i]];
-                        Load(ins.A);
-                        il.Emit(OpCodes.Conv_U4);
-                        il.Emit(OpCodes.Switch, targets);
-                        il.Emit(OpCodes.Br, _labels[_f.BranchTable[ins.B + ins.C]]);
-                        return;
-                    }
+                {
+                    // at or past the last entry takes the last, same clamp as the interpreter
+                    var targets = new Label[ins.C];
+                    for (int i = 0; i < ins.C; i++)
+                        targets[i] = _labels[_f.BranchTable[ins.B + i]];
+                    Load(ins.A);
+                    il.Emit(OpCodes.Conv_U4);
+                    il.Emit(OpCodes.Switch, targets);
+                    il.Emit(OpCodes.Br, _labels[_f.BranchTable[ins.B + ins.C]]);
+                    return;
+                }
                 case WasmIrOp.Return:
                     Spill(0, _f.Type.Results.Length);
                     il.Emit(OpCodes.Ret);
                     return;
                 case WasmIrOp.Call:
-                    {
-                        var callee = _module.Compiled[ins.A];
-                        Spill(ins.B, callee.ParamCount);
-                        At(k);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Ldarg_S, (byte)4);
-                        Int(ins.B);
-                        il.Emit(OpCodes.Add);
-                        Int(callee.FrameSize);
-                        il.Emit(OpCodes.Call, PushNative);
-                        il.Emit(OpCodes.Ldarg_0);
-                        il.Emit(OpCodes.Ldfld, PeersField);
-                        Int(ins.A);
-                        il.Emit(OpCodes.Ldelem_Ref);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Ldarg_2);
-                        il.Emit(OpCodes.Ldarg_3);
-                        il.Emit(OpCodes.Ldarg_S, (byte)4);
-                        Int(ins.B);
-                        il.Emit(OpCodes.Add);
-                        il.Emit(OpCodes.Call, _methods[ins.A]);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Call, PopNative);
-                        Running();
-                        ReloadMemory();
-                        Fill(ins.B, callee.Type.Results.Length);
-                        return;
-                    }
+                {
+                    var callee = _module.Compiled[ins.A];
+                    Spill(ins.B, callee.ParamCount);
+                    At(k);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldarg_S, (byte)4);
+                    Int(ins.B);
+                    il.Emit(OpCodes.Add);
+                    Int(callee.FrameSize);
+                    il.Emit(OpCodes.Call, PushNative);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldfld, PeersField);
+                    Int(ins.A);
+                    il.Emit(OpCodes.Ldelem_Ref);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldarg_2);
+                    il.Emit(OpCodes.Ldarg_3);
+                    il.Emit(OpCodes.Ldarg_S, (byte)4);
+                    Int(ins.B);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Call, _methods[ins.A]);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Call, PopNative);
+                    Running();
+                    ReloadMemory();
+                    Fill(ins.B, callee.Type.Results.Length);
+                    return;
+                }
                 case WasmIrOp.CallImport when _f.Directs[ins.A] is { } direct:
-                    {
-                        // charged and timed like the host call then made straight from the slots. the charge lands after
-                        // return
-                        // so a throw leaves fuel same as a throwing host call does. the call turns its own throws into traps
-                        var type = _module.FunctionType((uint)ins.A);
-                        var shape = direct.GetType();
-                        var charged = il.DeclareLocal(typeof(long));
-                        At(k);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Ldfld, FuelField);
-                        Int(_costs[ins.A]);
-                        il.Emit(OpCodes.Call, ChargeDirect);
-                        il.Emit(OpCodes.Stloc, charged);
-                        il.Emit(OpCodes.Ldarg_0);
-                        il.Emit(OpCodes.Ldfld, DirectsField);
-                        Int(ins.A);
-                        il.Emit(OpCodes.Ldelem_Ref);
-                        il.Emit(OpCodes.Castclass, shape);
-                        for (int i = 0; i < type.Parameters.Length; i++)
-                            Load(ins.B + i);
-                        il.Emit(OpCodes.Callvirt, shape.GetMethod("Invoke")!);
-                        Store(ins.B);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Ldloc, charged);
-                        il.Emit(OpCodes.Stfld, FuelField);
-                        return;
-                    }
+                {
+                    // charged and timed like the host call then made straight from the slots. the charge lands after
+                    // return
+                    // so a throw leaves fuel same as a throwing host call does. the call turns its own throws into traps
+                    var type = _module.FunctionType((uint)ins.A);
+                    var shape = direct.GetType();
+                    var charged = il.DeclareLocal(typeof(long));
+                    At(k);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldfld, FuelField);
+                    Int(_costs[ins.A]);
+                    il.Emit(OpCodes.Call, ChargeDirect);
+                    il.Emit(OpCodes.Stloc, charged);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldfld, DirectsField);
+                    Int(ins.A);
+                    il.Emit(OpCodes.Ldelem_Ref);
+                    il.Emit(OpCodes.Castclass, shape);
+                    for (int i = 0; i < type.Parameters.Length; i++)
+                        Load(ins.B + i);
+                    il.Emit(OpCodes.Callvirt, shape.GetMethod("Invoke")!);
+                    Store(ins.B);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldloc, charged);
+                    il.Emit(OpCodes.Stfld, FuelField);
+                    return;
+                }
                 case WasmIrOp.CallImport:
-                    {
-                        var type = _module.FunctionType((uint)ins.A);
-                        Spill(ins.B, type.Parameters.Length);
-                        At(k);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Ldarg_2);
-                        Int(ins.A);
-                        il.Emit(OpCodes.Ldarg_S, (byte)4);
-                        Int(ins.B);
-                        il.Emit(OpCodes.Add);
-                        il.Emit(OpCodes.Ldarg_S, (byte)4);
-                        Int(_f.FrameSize);
-                        il.Emit(OpCodes.Add);
-                        il.Emit(OpCodes.Call, CallImport);
-                        ReloadMemory();
-                        Fill(ins.B, type.Results.Length);
-                        return;
-                    }
+                {
+                    var type = _module.FunctionType((uint)ins.A);
+                    Spill(ins.B, type.Parameters.Length);
+                    At(k);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldarg_2);
+                    Int(ins.A);
+                    il.Emit(OpCodes.Ldarg_S, (byte)4);
+                    Int(ins.B);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Ldarg_S, (byte)4);
+                    Int(_f.FrameSize);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Call, CallImport);
+                    ReloadMemory();
+                    Fill(ins.B, type.Results.Length);
+                    return;
+                }
                 case WasmIrOp.CallIndirect:
-                    {
-                        var type = _module.Types[ins.Imm];
-                        Spill(ins.B, type.Parameters.Length);
-                        At(k);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Ldarg_2);
-                        Int(ins.A);
-                        Long(ins.Imm);
-                        Load(ins.C);
-                        il.Emit(OpCodes.Ldarg_S, (byte)4);
-                        Int(ins.B);
-                        il.Emit(OpCodes.Add);
-                        il.Emit(OpCodes.Ldarg_S, (byte)4);
-                        Int(_f.FrameSize);
-                        il.Emit(OpCodes.Add);
-                        il.Emit(OpCodes.Call, CallIndirect);
-                        ReloadMemory();
-                        Fill(ins.B, type.Results.Length);
-                        return;
-                    }
+                {
+                    var type = _module.Types[ins.Imm];
+                    Spill(ins.B, type.Parameters.Length);
+                    At(k);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldarg_2);
+                    Int(ins.A);
+                    Long(ins.Imm);
+                    Load(ins.C);
+                    il.Emit(OpCodes.Ldarg_S, (byte)4);
+                    Int(ins.B);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Ldarg_S, (byte)4);
+                    Int(_f.FrameSize);
+                    il.Emit(OpCodes.Add);
+                    il.Emit(OpCodes.Call, CallIndirect);
+                    ReloadMemory();
+                    Fill(ins.B, type.Results.Length);
+                    return;
+                }
                 case WasmIrOp.Copy:
                     Load(ins.B);
                     Store(ins.A);
                     return;
                 case WasmIrOp.Moves:
+                {
+                    int end = ins.B + ins.C * 2;
+                    for (int m = ins.B; m < end; m += 2)
                     {
-                        int end = ins.B + ins.C * 2;
-                        for (int m = ins.B; m < end; m += 2)
-                        {
-                            Load(_f.Moves[m + 1]);
-                            Store(_f.Moves[m]);
-                        }
-                        return;
+                        Load(_f.Moves[m + 1]);
+                        Store(_f.Moves[m]);
                     }
+                    return;
+                }
                 case WasmIrOp.Const:
                     Long(ins.Imm);
                     Store(ins.A);
                     return;
                 case WasmIrOp.Select:
-                    {
-                        var keep = il.DefineLabel();
-                        Load(ins.C);
-                        il.Emit(OpCodes.Conv_U4);
-                        il.Emit(OpCodes.Brtrue, keep);
-                        Load(ins.B);
-                        Store(ins.A);
-                        il.MarkLabel(keep);
-                        return;
-                    }
+                {
+                    var keep = il.DefineLabel();
+                    Load(ins.C);
+                    il.Emit(OpCodes.Conv_U4);
+                    il.Emit(OpCodes.Brtrue, keep);
+                    Load(ins.B);
+                    Store(ins.A);
+                    il.MarkLabel(keep);
+                    return;
+                }
                 case WasmIrOp.GlobalGet:
                     il.Emit(OpCodes.Ldloc, _globals);
                     Int(ins.B);

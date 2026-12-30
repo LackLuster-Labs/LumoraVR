@@ -177,52 +177,52 @@ internal static class UnityGraphSource
                 switch (node.Kind)
                 {
                     case "Branch":
+                    {
+                        body.Append(pad).Append("if (").Append(Input(node, 0, "SystemBoolean")).Append(")\n").Append(pad).Append("{\n");
+                        if (node.Flows.Count > 0)
+                            Flow(node.Flows[0], body, indent + 1, new HashSet<string>(path, StringComparer.Ordinal));
+                        body.Append(pad).Append("}\n");
+                        if (node.Flows.Count > 1 && node.Flows[1].Length > 0)
                         {
-                            body.Append(pad).Append("if (").Append(Input(node, 0, "SystemBoolean")).Append(")\n").Append(pad).Append("{\n");
-                            if (node.Flows.Count > 0)
-                                Flow(node.Flows[0], body, indent + 1, new HashSet<string>(path, StringComparer.Ordinal));
+                            body.Append(pad).Append("else\n").Append(pad).Append("{\n");
+                            Flow(node.Flows[1], body, indent + 1, new HashSet<string>(path, StringComparer.Ordinal));
                             body.Append(pad).Append("}\n");
-                            if (node.Flows.Count > 1 && node.Flows[1].Length > 0)
-                            {
-                                body.Append(pad).Append("else\n").Append(pad).Append("{\n");
-                                Flow(node.Flows[1], body, indent + 1, new HashSet<string>(path, StringComparer.Ordinal));
-                                body.Append(pad).Append("}\n");
-                            }
-                            return;
                         }
+                        return;
+                    }
                     case "Block":
                         foreach (var flow in node.Flows)
                             Flow(flow, body, indent, new HashSet<string>(path, StringComparer.Ordinal));
                         return;
                     case "Set_Variable":
-                        {
-                            if (_variables.TryGetValue(Value(node, 0), out var variable))
-                                body.Append(pad).Append(variable.Name).Append(" = ").Append(Input(node, 1, variable.Extern)).Append(";\n");
-                            else
-                                _leftOut++;
-                            break;
-                        }
+                    {
+                        if (_variables.TryGetValue(Value(node, 0), out var variable))
+                            body.Append(pad).Append(variable.Name).Append(" = ").Append(Input(node, 1, variable.Extern)).Append(";\n");
+                        else
+                            _leftOut++;
+                        break;
+                    }
                     default:
+                    {
+                        if (!IsCall(node.Kind))
                         {
-                            if (!IsCall(node.Kind))
-                            {
-                                _leftOut++;
-                                return;
-                            }
-                            var call = Call(node, out bool statement, out bool returns);
-                            if (call == null)
-                                _leftOut++;
-                            else if (statement || !returns || !_read.Contains(node.Uid))
-                                body.Append(pad).Append(call).Append(";\n");
-                            else
-                            {
-                                // a step whose answer is read later is held, read where it is wired
-                                var held = "graph_t" + (++_temp).ToString(CultureInfo.InvariantCulture);
-                                body.Append(pad).Append("var ").Append(held).Append(" = ").Append(call).Append(";\n");
-                                _held[node.Uid] = held;
-                            }
-                            break;
+                            _leftOut++;
+                            return;
                         }
+                        var call = Call(node, out bool statement, out bool returns);
+                        if (call == null)
+                            _leftOut++;
+                        else if (statement || !returns || !_read.Contains(node.Uid))
+                            body.Append(pad).Append(call).Append(";\n");
+                        else
+                        {
+                            // a step whose answer is read later is held, read where it is wired
+                            var held = "graph_t" + (++_temp).ToString(CultureInfo.InvariantCulture);
+                            body.Append(pad).Append("var ").Append(held).Append(" = ").Append(call).Append(";\n");
+                            _held[node.Uid] = held;
+                        }
+                        break;
+                    }
                 }
                 uid = node.Flows.Count > 0 ? node.Flows[0] : string.Empty;
             }

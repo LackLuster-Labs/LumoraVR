@@ -254,11 +254,11 @@ internal sealed class PackageShaderReader
                         ReadShaderBody(file, outer.Copy());
                     break;
                 case "fallback":
-                    {
-                        SkipSpace();
-                        file.Fallback = Ch == '"' ? QuotedString() : Word();
-                        break;
-                    }
+                {
+                    SkipSpace();
+                    file.Fallback = Ch == '"' ? QuotedString() : Word();
+                    break;
+                }
                 case "customeditor":
                 case "customeditorforrenderpipeline":
                     QuotedString();
@@ -464,12 +464,12 @@ internal sealed class PackageShaderReader
                     sub.Passes.Add(new PackageShaderPass { UsePass = QuotedString() });
                     break;
                 case "grabpass":
-                    {
-                        var pass = new PackageShaderPass { Grab = true };
-                        ReadGrabPass(pass);
-                        sub.Passes.Add(pass);
-                        break;
-                    }
+                {
+                    var pass = new PackageShaderPass { Grab = true };
+                    ReadGrabPass(pass);
+                    sub.Passes.Add(pass);
+                    break;
+                }
                 case "name":
                     QuotedString();
                     break;

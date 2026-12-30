@@ -326,19 +326,19 @@ internal static class LayoutSizing
                 else start = padStart + leftover * 0.5f; // single child centers
                 break;
             case MainAxisAlignment.SpaceAround:
-                {
-                    float unit = leftover / n;
-                    start = padStart + unit * 0.5f;
-                    gap = spacing + unit;
-                    break;
-                }
+            {
+                float unit = leftover / n;
+                start = padStart + unit * 0.5f;
+                gap = spacing + unit;
+                break;
+            }
             case MainAxisAlignment.SpaceEvenly:
-                {
-                    float unit = leftover / (n + 1);
-                    start = padStart + unit;
-                    gap = spacing + unit;
-                    break;
-                }
+            {
+                float unit = leftover / (n + 1);
+                start = padStart + unit;
+                gap = spacing + unit;
+                break;
+            }
         }
 
         float cursor = start;

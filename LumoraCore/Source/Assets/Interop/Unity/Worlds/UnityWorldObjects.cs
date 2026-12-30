@@ -254,50 +254,50 @@ internal static class UnityWorldObjects
         switch (d.ClassId)
         {
             case BoxColliderClass:
-                {
-                    var box = slot.AttachComponent<BoxCollider>();
-                    var size = d["m_Size"];
-                    box.Size.Value = new float3(size?["x"]?.Float(1f) ?? 1f, size?["y"]?.Float(1f) ?? 1f, size?["z"]?.Float(1f) ?? 1f);
-                    box.Offset.Value = Mirror(d["m_Center"]);
-                    collider = box;
-                    break;
-                }
+            {
+                var box = slot.AttachComponent<BoxCollider>();
+                var size = d["m_Size"];
+                box.Size.Value = new float3(size?["x"]?.Float(1f) ?? 1f, size?["y"]?.Float(1f) ?? 1f, size?["z"]?.Float(1f) ?? 1f);
+                box.Offset.Value = Mirror(d["m_Center"]);
+                collider = box;
+                break;
+            }
             case SphereColliderClass:
-                {
-                    var sphere = slot.AttachComponent<SphereCollider>();
-                    sphere.Radius.Value = d["m_Radius"]?.Float(0.5f) ?? 0.5f;
-                    sphere.Offset.Value = Mirror(d["m_Center"]);
-                    collider = sphere;
-                    break;
-                }
+            {
+                var sphere = slot.AttachComponent<SphereCollider>();
+                sphere.Radius.Value = d["m_Radius"]?.Float(0.5f) ?? 0.5f;
+                sphere.Offset.Value = Mirror(d["m_Center"]);
+                collider = sphere;
+                break;
+            }
             case CapsuleColliderClass:
+            {
+                int axis = d["m_Direction"]?.Int(1) ?? 1;
+                var host = slot;
+                if (axis != 1)
                 {
-                    int axis = d["m_Direction"]?.Int(1) ?? 1;
-                    var host = slot;
-                    if (axis != 1)
-                    {
-                        host = slot.AddSlot("Capsule");
-                        host.LocalRotation.Value = axis == 0 ? floatQ.AxisAngle(float3.Forward, MathF.PI * 0.5f) : floatQ.AxisAngle(float3.Right, MathF.PI * 0.5f);
-                        host.LocalPosition.Value = Mirror(d["m_Center"]);
-                    }
-                    var capsule = host.AttachComponent<CapsuleCollider>();
-                    capsule.Radius.Value = d["m_Radius"]?.Float(0.5f) ?? 0.5f;
-                    capsule.Height.Value = d["m_Height"]?.Float(2f) ?? 2f;
-                    if (axis == 1)
-                        capsule.Offset.Value = Mirror(d["m_Center"]);
-                    collider = capsule;
-                    break;
+                    host = slot.AddSlot("Capsule");
+                    host.LocalRotation.Value = axis == 0 ? floatQ.AxisAngle(float3.Forward, MathF.PI * 0.5f) : floatQ.AxisAngle(float3.Right, MathF.PI * 0.5f);
+                    host.LocalPosition.Value = Mirror(d["m_Center"]);
                 }
+                var capsule = host.AttachComponent<CapsuleCollider>();
+                capsule.Radius.Value = d["m_Radius"]?.Float(0.5f) ?? 0.5f;
+                capsule.Height.Value = d["m_Height"]?.Float(2f) ?? 2f;
+                if (axis == 1)
+                    capsule.Offset.Value = Mirror(d["m_Center"]);
+                collider = capsule;
+                break;
+            }
             case MeshColliderClass:
-                {
-                    if (node.ColliderMeshes == null || !node.ColliderMeshes.TryGetValue(d, out var shape))
-                        return false;
-                    var mesh = slot.AttachComponent<MeshCollider>();
-                    mesh.Mesh.Target = meshProvider(shape.Uri, shape.Unit);
-                    mesh.Convex.Value = (d["m_Convex"]?.Int() ?? 0) != 0;
-                    collider = mesh;
-                    break;
-                }
+            {
+                if (node.ColliderMeshes == null || !node.ColliderMeshes.TryGetValue(d, out var shape))
+                    return false;
+                var mesh = slot.AttachComponent<MeshCollider>();
+                mesh.Mesh.Target = meshProvider(shape.Uri, shape.Unit);
+                mesh.Convex.Value = (d["m_Convex"]?.Int() ?? 0) != 0;
+                collider = mesh;
+                break;
+            }
         }
         if (collider == null)
             return false;

@@ -86,44 +86,44 @@ internal sealed class HlslPreprocessor
             switch (directive)
             {
                 case "if":
-                    {
-                        bool parent = Active();
-                        bool value = parent && Evaluate(rest);
-                        conditions.Push(new Condition { ParentActive = parent, Active = value, Taken = value });
-                        continue;
-                    }
+                {
+                    bool parent = Active();
+                    bool value = parent && Evaluate(rest);
+                    conditions.Push(new Condition { ParentActive = parent, Active = value, Taken = value });
+                    continue;
+                }
                 case "ifdef":
                 case "ifndef":
-                    {
-                        bool parent = Active();
-                        bool defined = rest.Count > 0 && _macros.ContainsKey(rest[0].Text);
-                        bool value = parent && (directive == "ifdef" ? defined : !defined);
-                        conditions.Push(new Condition { ParentActive = parent, Active = value, Taken = value });
-                        continue;
-                    }
+                {
+                    bool parent = Active();
+                    bool defined = rest.Count > 0 && _macros.ContainsKey(rest[0].Text);
+                    bool value = parent && (directive == "ifdef" ? defined : !defined);
+                    conditions.Push(new Condition { ParentActive = parent, Active = value, Taken = value });
+                    continue;
+                }
                 case "elif":
-                    {
-                        if (conditions.Count == 0)
-                            continue;
-                        var c = conditions.Peek();
-                        if (c.Taken || !c.ParentActive)
-                            c.Active = false;
-                        else
-                        {
-                            c.Active = Evaluate(rest);
-                            c.Taken = c.Active;
-                        }
+                {
+                    if (conditions.Count == 0)
                         continue;
+                    var c = conditions.Peek();
+                    if (c.Taken || !c.ParentActive)
+                        c.Active = false;
+                    else
+                    {
+                        c.Active = Evaluate(rest);
+                        c.Taken = c.Active;
                     }
+                    continue;
+                }
                 case "else":
-                    {
-                        if (conditions.Count == 0)
-                            continue;
-                        var c = conditions.Peek();
-                        c.Active = c.ParentActive && !c.Taken;
-                        c.Taken = true;
+                {
+                    if (conditions.Count == 0)
                         continue;
-                    }
+                    var c = conditions.Peek();
+                    c.Active = c.ParentActive && !c.Taken;
+                    c.Taken = true;
+                    continue;
+                }
                 case "endif":
                     if (conditions.Count > 0)
                         conditions.Pop();

@@ -48,12 +48,12 @@ public class ReferenceController : IDisposable
 
     // bumped by every object registered or let go, so a reader can tell nothing came or went since it last looked
     public long ElementChanges { get; private set; }
-
+    
     private readonly Dictionary<RefID, List<IWorldElementReceiver>> _pendingRequests = new();
-
+    
     private readonly Stack<AllocationContext> _allocationStack = new();
     private AllocationContext _currentAllocation;
-
+    
     private ulong _localAllocationPosition = 1;
     private int _localAllocationDepth;
 
@@ -70,25 +70,25 @@ public class ReferenceController : IDisposable
     // that users machine never mints at or past the fence, the authority refuses it if tried -xlinka
     private readonly ulong[] _scriptFence = new ulong[256];
     private readonly ulong[] _scriptPosition = new ulong[256];
-
+    
     private readonly Dictionary<RefID, TrashEntry> _trashedObjects = new();
-
+    
     public World World { get; }
-
+    
     public IEnumerable<KeyValuePair<RefID, IWorldElement>> AllObjects => _objects;
-
+    
     public int ObjectCount => _objects.Count;
 
-
+    
     public int PendingRequestCount => _pendingRequests.Count;
-
-    public string AllocationContextInfo =>
+    
+    public string AllocationContextInfo => 
         $"User:{_currentAllocation.UserByte} Pos:{_currentAllocation.Position} Depth:{_allocationStack.Count}";
-
+    
     public ReferenceController(World world)
     {
         World = world ?? throw new ArgumentNullException(nameof(world));
-
+        
         _currentAllocation = new AllocationContext
         {
             UserByte = RefIDConstants.AUTHORITY_BYTE,
@@ -96,19 +96,19 @@ public class ReferenceController : IDisposable
             NestedDepth = 0
         };
     }
-
+    
     #region Object Registration
-
+    
     public void RegisterObject(IWorldElement element)
     {
         if (element == null)
             throw new ArgumentNullException(nameof(element));
-
+        
         RefID id = element.ReferenceID;
-
+        
         if (id.IsNull)
             throw new ArgumentException("Cannot register element with null RefID", nameof(element));
-
+        
         if (_objects.ContainsKey(id))
         {
             var existing = _objects[id];
@@ -116,7 +116,7 @@ public class ReferenceController : IDisposable
                 $"RefID collision! {id} already registered to {existing.GetType().Name}, " +
                 $"cannot register {element.GetType().Name}");
         }
-
+        
         _objects[id] = element;
         ElementChanges++;
 
@@ -144,14 +144,14 @@ public class ReferenceController : IDisposable
             }
         }
     }
-
+    
     public void UnregisterObject(IWorldElement element)
     {
         if (element == null) return;
         _objects.Remove(element.ReferenceID);
         ElementChanges++;
     }
-
+    
     public void UnregisterObject(in RefID id)
     {
         _objects.Remove(id);
@@ -195,26 +195,26 @@ public class ReferenceController : IDisposable
         }
         return alive;
     }
-
+    
     #endregion
-
+    
     #region Object Lookup
-
+    
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IWorldElement GetObjectOrNull(in RefID id)
     {
         _objects.TryGetValue(id, out var element);
         return element!;
     }
-
+    
     public IWorldElement GetObjectOrThrow(in RefID id)
     {
         if (_objects.TryGetValue(id, out var element))
             return element;
-
+        
         throw new KeyNotFoundException($"No object found with RefID {id}");
     }
-
+    
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetObject<T>(in RefID id, out T element) where T : class, IWorldElement
     {
@@ -226,32 +226,32 @@ public class ReferenceController : IDisposable
         element = null!;
         return false;
     }
-
+    
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool ContainsObject(in RefID id)
     {
         return _objects.ContainsKey(id);
     }
-
+    
     #endregion
-
+    
     #region Async Reference Resolution
-
+    
     // calls back inline if the object exists, else once it registers
     public void RequestObject(in RefID id, IWorldElementReceiver receiver)
     {
         if (id.IsNull)
             return;
-
+        
         if (receiver == null)
             throw new ArgumentNullException(nameof(receiver));
-
+        
         if (_objects.TryGetValue(id, out var element))
         {
             receiver.OnWorldElementAvailable(element);
             return;
         }
-
+        
         if (!_pendingRequests.TryGetValue(id, out var list))
         {
             list = new List<IWorldElementReceiver>();
@@ -259,7 +259,7 @@ public class ReferenceController : IDisposable
         }
         list.Add(receiver);
     }
-
+    
     public void CancelRequest(in RefID id, IWorldElementReceiver receiver)
     {
         if (_pendingRequests.TryGetValue(id, out var list))
@@ -271,7 +271,7 @@ public class ReferenceController : IDisposable
             }
         }
     }
-
+    
     #endregion
 
     #region Taken And Back
@@ -345,9 +345,9 @@ public class ReferenceController : IDisposable
     }
 
     #endregion
-
+    
     #region Allocation Block Management
-
+    
     // for network decode and save load
     public void AllocationBlockBegin(in RefID id)
     {
@@ -370,7 +370,7 @@ public class ReferenceController : IDisposable
             NestedDepth = 0
         };
     }
-
+    
     public void AllocationBlockEnd()
     {
         if (_currentAllocation.NestedDepth > 0)
@@ -383,10 +383,10 @@ public class ReferenceController : IDisposable
         {
             throw new InvalidOperationException("Allocation stack is empty, cannot end block!");
         }
-
+        
         _currentAllocation = _allocationStack.Pop();
     }
-
+    
     // allocation contexts must unwind through using even on exceptions or later objects inherit the wrong ID domain - xlinka
     public readonly struct AllocationScope : IDisposable
     {
@@ -533,7 +533,7 @@ public class ReferenceController : IDisposable
         };
         _localAllocationDepth = 1;
     }
-
+    
     public void LocalAllocationBlockEnd()
     {
         if (_currentAllocation.UserByte != RefIDConstants.LOCAL_BYTE)
@@ -666,13 +666,13 @@ public class ReferenceController : IDisposable
         _currentAllocation.Position++;
         return id;
     }
-
+    
     public RefID PeekID()
     {
         CheckAllocation();
         return RefID.Construct(_currentAllocation.UserByte, _currentAllocation.Position);
     }
-
+    
     // for RefIDAllocator's user ranges
     public void SetAllocationContext(byte userByte, ulong position)
     {
@@ -684,17 +684,17 @@ public class ReferenceController : IDisposable
             NestedDepth = 0
         };
     }
-
+    
     public byte CurrentUserByte => _currentAllocation.UserByte;
-
+    
     public ulong CurrentPosition => _currentAllocation.Position;
-
+    
     public bool IsInLocalAllocation => _currentAllocation.UserByte == RefIDConstants.LOCAL_BYTE;
-
+    
     #endregion
-
+    
     #region Trash Integration
-
+    
     // for a delete confirmation that needs a rollback
     public IWorldElement TryRetrieveFromTrash(ulong tick, RefID id)
     {
@@ -705,26 +705,26 @@ public class ReferenceController : IDisposable
         }
         return null!;
     }
-
+    
     // held until the delete is confirmed
     public void MoveToTrash(IWorldElement element, ulong tick)
     {
         if (element == null) return;
-
+        
         _trashedObjects[element.ReferenceID] = new TrashEntry
         {
             Element = element,
             TrashTick = tick
         };
-
+        
         UnregisterObject(element);
     }
-
+    
     public void DeleteFromTrash(RefID id)
     {
         _trashedObjects.Remove(id);
     }
-
+    
     // for a rejected delete
     public bool RestoreFromTrash(RefID id)
     {
@@ -736,17 +736,17 @@ public class ReferenceController : IDisposable
         }
         return false;
     }
-
+    
     #endregion
-
+    
     #region Cleanup
-
+    
     // on world shutdown
     public void ClearPendingRequests()
     {
         _pendingRequests.Clear();
     }
-
+    
     public void Reset()
     {
         _objects.Clear();
@@ -772,12 +772,12 @@ public class ReferenceController : IDisposable
             NestedDepth = 0
         };
     }
-
+    
     public void Dispose()
     {
         Reset();
     }
-
+    
     #endregion
 
     private void CheckAllocation()
@@ -797,22 +797,22 @@ public class ReferenceController : IDisposable
                 "made in the wrong place");
         }
     }
-
+    
     #region Internal Types
-
+    
     private struct AllocationContext
     {
         public byte UserByte;
         public ulong Position;
         public int NestedDepth;
     }
-
+    
     private struct TrashEntry
     {
         public IWorldElement Element;
         public ulong TrashTick;
     }
-
+    
     #endregion
 }
 

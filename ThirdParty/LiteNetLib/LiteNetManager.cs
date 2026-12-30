@@ -529,7 +529,7 @@ namespace LiteNetLib
                     AddPeer(netPeer);
                     NetDebug.Write(NetLogLevel.Trace, "[NM] Peer connect reject.");
                 }
-                else
+                else 
                 {
                     netPeer = CreateIncomingPeer(request, GetNextPeerId());
                     AddPeer(netPeer);

@@ -472,11 +472,11 @@ internal sealed class GodotShaderWriter
             case CallExpr c:
                 return Call(c);
             case CastExpr cast:
-                {
-                    if (e.Type.Kind == HlslTypeKind.Struct)
-                        return cast.Operand.Type.Kind == HlslTypeKind.Struct ? E(cast.Operand) : Zero(e.Type);
-                    return E(cast.Operand, e.Type);
-                }
+            {
+                if (e.Type.Kind == HlslTypeKind.Struct)
+                    return cast.Operand.Type.Kind == HlslTypeKind.Struct ? E(cast.Operand) : Zero(e.Type);
+                return E(cast.Operand, e.Type);
+            }
             case UnaryExpr u:
                 return Unary(u, want);
             case BinaryExpr b:
@@ -484,16 +484,16 @@ internal sealed class GodotShaderWriter
             case AssignExpr a:
                 return Assign(a);
             case TernaryExpr t:
+            {
+                if (t.Condition.Type.IsVector && e.Type.IsVector)
                 {
-                    if (t.Condition.Type.IsVector && e.Type.IsVector)
-                    {
-                        var c = E(t.Condition, HlslType.Vector(HlslScalar.Bool, e.Type.Rows));
-                        var ft = e.Type.WithScalar(HlslScalar.Float);
-                        var mix = "mix(" + E(t.Else, ft) + ", " + E(t.Then, ft) + ", " + c + ")";
-                        return e.Type.Scalar == HlslScalar.Float ? mix : e.Type.Glsl + "(" + mix + ")";
-                    }
-                    return "(" + Cond(t.Condition) + " ? " + E(t.Then, e.Type) + " : " + E(t.Else, e.Type) + ")";
+                    var c = E(t.Condition, HlslType.Vector(HlslScalar.Bool, e.Type.Rows));
+                    var ft = e.Type.WithScalar(HlslScalar.Float);
+                    var mix = "mix(" + E(t.Else, ft) + ", " + E(t.Then, ft) + ", " + c + ")";
+                    return e.Type.Scalar == HlslScalar.Float ? mix : e.Type.Glsl + "(" + mix + ")";
                 }
+                return "(" + Cond(t.Condition) + " ? " + E(t.Then, e.Type) + " : " + E(t.Else, e.Type) + ")";
+            }
             case InitListExpr list:
                 return InitList(list, e.Type);
             case CommaExpr:
@@ -513,19 +513,19 @@ internal sealed class GodotShaderWriter
                     throw new ShaderConversionException("a texture is used as a value");
                 return _ctx.Names.TryGetValue(sym, out var local) ? local : throw new ShaderConversionException($"'{n.Name}' is read before it is declared");
             case SymbolKind.Global:
-                {
-                    var plan = PlanOf(sym);
-                    if (plan.Sampler)
-                        throw new ShaderConversionException("a texture is used as a value");
-                    return Frame(plan.Read);
-                }
+            {
+                var plan = PlanOf(sym);
+                if (plan.Sampler)
+                    throw new ShaderConversionException("a texture is used as a value");
+                return Frame(plan.Read);
+            }
             case SymbolKind.Builtin:
-                {
-                    var b = HlslBuiltinValue.Find(sym.Name)!;
-                    if (b.StandIn != null)
-                        throw new ShaderConversionException("a built-in texture is used as a value");
-                    return Frame(b.Expr);
-                }
+            {
+                var b = HlslBuiltinValue.Find(sym.Name)!;
+                if (b.StandIn != null)
+                    throw new ShaderConversionException("a built-in texture is used as a value");
+                return Frame(b.Expr);
+            }
         }
         throw new ShaderConversionException($"'{n.Name}' cannot be read");
     }
@@ -588,13 +588,13 @@ internal sealed class GodotShaderWriter
         {
             case "-":
             case "+":
-                {
-                    var target = want != null && want.IsNumeric && t.IsScalar && want.IsScalar && t.Scalar != HlslScalar.Bool ? want : u.Type;
-                    var inner = E(u.Operand, target.IsNumeric ? target : null);
-                    if (target != u.Type)
-                        u.Type = target;
-                    return u.Op == "-" ? "(-" + inner + ")" : inner;
-                }
+            {
+                var target = want != null && want.IsNumeric && t.IsScalar && want.IsScalar && t.Scalar != HlslScalar.Bool ? want : u.Type;
+                var inner = E(u.Operand, target.IsNumeric ? target : null);
+                if (target != u.Type)
+                    u.Type = target;
+                return u.Op == "-" ? "(-" + inner + ")" : inner;
+            }
             case "!":
                 if (t.IsScalar)
                     return "(!" + Cond(u.Operand) + ")";
@@ -641,22 +641,22 @@ internal sealed class GodotShaderWriter
             case ">":
             case "<=":
             case ">=":
+            {
+                if (o.IsScalar)
+                    return "(" + E(b.Left, o) + " " + b.Op + " " + E(b.Right, o) + ")";
+                if (o.IsMatrix)
+                    throw new ShaderConversionException("matrices are compared");
+                string fn = b.Op switch
                 {
-                    if (o.IsScalar)
-                        return "(" + E(b.Left, o) + " " + b.Op + " " + E(b.Right, o) + ")";
-                    if (o.IsMatrix)
-                        throw new ShaderConversionException("matrices are compared");
-                    string fn = b.Op switch
-                    {
-                        "==" => "equal",
-                        "!=" => "notEqual",
-                        "<" => "lessThan",
-                        ">" => "greaterThan",
-                        "<=" => "lessThanEqual",
-                        _ => "greaterThanEqual",
-                    };
-                    return fn + "(" + E(b.Left, o) + ", " + E(b.Right, o) + ")";
-                }
+                    "==" => "equal",
+                    "!=" => "notEqual",
+                    "<" => "lessThan",
+                    ">" => "greaterThan",
+                    "<=" => "lessThanEqual",
+                    _ => "greaterThanEqual",
+                };
+                return fn + "(" + E(b.Left, o) + ", " + E(b.Right, o) + ")";
+            }
         }
         // arithmetic and bits. a float literal spot inside a float sum stays a float literal
         if (want != null && want.IsNumeric && want.Scalar == HlslScalar.Float && o.Scalar is HlslScalar.Int or HlslScalar.UInt
@@ -791,21 +791,21 @@ internal sealed class GodotShaderWriter
         switch (sym.Kind)
         {
             case SymbolKind.Builtin:
-                {
-                    var b = HlslBuiltinValue.Find(sym.Name)!;
-                    if (b.Note != null)
-                        Notes.Add(b.Note);
-                    if (b.FrameTextureHint != null)
-                        return FrameSampler!(b.Name, b.FrameTextureHint);
-                    return new SamplerRef(null, b.StandIn ?? "vec4(0.0)", b.Type.Shape);
-                }
+            {
+                var b = HlslBuiltinValue.Find(sym.Name)!;
+                if (b.Note != null)
+                    Notes.Add(b.Note);
+                if (b.FrameTextureHint != null)
+                    return FrameSampler!(b.Name, b.FrameTextureHint);
+                return new SamplerRef(null, b.StandIn ?? "vec4(0.0)", b.Type.Shape);
+            }
             case SymbolKind.Global:
-                {
-                    var plan = PlanOf(sym);
-                    if (plan.StandIn != null)
-                        return new SamplerRef(null, plan.StandIn, sym.Type.Shape);
-                    return new SamplerRef(plan.Read, null, sym.Type.Shape, plan.FrameTexture);
-                }
+            {
+                var plan = PlanOf(sym);
+                if (plan.StandIn != null)
+                    return new SamplerRef(null, plan.StandIn, sym.Type.Shape);
+                return new SamplerRef(plan.Read, null, sym.Type.Shape, plan.FrameTexture);
+            }
             case SymbolKind.Param:
                 if (sym.Param != null && _ctx.Samplers.TryGetValue(sym.Param, out var r))
                     return r;
@@ -877,35 +877,35 @@ internal sealed class GodotShaderWriter
         switch (c.Name)
         {
             case "saturate":
-                {
-                    var x = E(c.Args[0], t);
-                    return "clamp(" + x + ", " + Zero(HlslType.OfScalar(t!.Scalar)) + ", 1.0)";
-                }
+            {
+                var x = E(c.Args[0], t);
+                return "clamp(" + x + ", " + Zero(HlslType.OfScalar(t!.Scalar)) + ", 1.0)";
+            }
             case "rcp":
                 return "(1.0 / " + Wrap(E(c.Args[0], t)) + ")";
             case "log10":
                 return "(log(" + E(c.Args[0], t) + ") * 0.4342945)";
             case "fmod":
-                {
-                    var a = E(c.Args[0], t);
-                    var d = E(c.Args[1], t);
-                    return "(" + a + " - " + Wrap(d) + " * trunc(" + a + " / " + Wrap(d) + "))";
-                }
+            {
+                var a = E(c.Args[0], t);
+                var d = E(c.Args[1], t);
+                return "(" + a + " - " + Wrap(d) + " * trunc(" + a + " / " + Wrap(d) + "))";
+            }
             case "mad":
                 return "(" + Wrap(E(c.Args[0], t)) + " * " + Wrap(E(c.Args[1], t)) + " + " + Wrap(E(c.Args[2], t)) + ")";
             case "isfinite":
-                {
-                    var x = E(c.Args[0], t);
-                    if (t!.IsScalar)
-                        return "(!isnan(" + x + ") && !isinf(" + x + "))";
-                    return "not(" + "isinf(" + x + "))";
-                }
+            {
+                var x = E(c.Args[0], t);
+                if (t!.IsScalar)
+                    return "(!isnan(" + x + ") && !isinf(" + x + "))";
+                return "not(" + "isinf(" + x + "))";
+            }
             case "lerp":
-                {
-                    // the weight may stay a single number, our mix takes that
-                    var w = c.Args[2].Type.IsScalar ? E(c.Args[2], HlslType.Float) : E(c.Args[2], t);
-                    return "mix(" + E(c.Args[0], t) + ", " + E(c.Args[1], t) + ", " + w + ")";
-                }
+            {
+                // the weight may stay a single number, our mix takes that
+                var w = c.Args[2].Type.IsScalar ? E(c.Args[2], HlslType.Float) : E(c.Args[2], t);
+                return "mix(" + E(c.Args[0], t) + ", " + E(c.Args[1], t) + ", " + w + ")";
+            }
             case "step":
                 return "step(" + Args(c, t!, 0) + ")";
             case "smoothstep":
@@ -925,38 +925,38 @@ internal sealed class GodotShaderWriter
                     return "(" + E(c.Args[0], t) + " * " + E(c.Args[1], t) + ")";
                 return "dot(" + E(c.Args[0], t) + ", " + E(c.Args[1], t) + ")";
             case "cross":
-                {
-                    var v3 = HlslType.Vector(HlslScalar.Float, 3);
-                    return "cross(" + E(c.Args[0], v3) + ", " + E(c.Args[1], v3) + ")";
-                }
+            {
+                var v3 = HlslType.Vector(HlslScalar.Float, 3);
+                return "cross(" + E(c.Args[0], v3) + ", " + E(c.Args[1], v3) + ")";
+            }
             case "refract":
                 return "refract(" + E(c.Args[0], t) + ", " + E(c.Args[1], t) + ", " + E(c.Args[2], HlslType.Float) + ")";
             case "any":
             case "all":
-                {
-                    var a = c.Args[0];
-                    if (a.Type.IsScalar)
-                        return Cond(a);
-                    var text = E(a);
-                    if (a.Type.Scalar == HlslScalar.Bool)
-                        return c.Name + "(" + text + ")";
-                    return c.Name + "(notEqual(" + text + ", " + Zero(a.Type) + "))";
-                }
+            {
+                var a = c.Args[0];
+                if (a.Type.IsScalar)
+                    return Cond(a);
+                var text = E(a);
+                if (a.Type.Scalar == HlslScalar.Bool)
+                    return c.Name + "(" + text + ")";
+                return c.Name + "(notEqual(" + text + ", " + Zero(a.Type) + "))";
+            }
             case "transpose":
             case "determinant":
                 if (!c.Args[0].Type.IsMatrix)
                     return c.Name == "transpose" ? E(c.Args[0]) : E(c.Args[0], HlslType.Float);
                 return c.Name + "(" + E(c.Args[0]) + ")";
             case "asfloat":
+            {
+                var a = c.Args[0];
+                return a.Type.Scalar switch
                 {
-                    var a = c.Args[0];
-                    return a.Type.Scalar switch
-                    {
-                        HlslScalar.Int => "intBitsToFloat(" + E(a) + ")",
-                        HlslScalar.UInt => "uintBitsToFloat(" + E(a) + ")",
-                        _ => E(a, c.Type),
-                    };
-                }
+                    HlslScalar.Int => "intBitsToFloat(" + E(a) + ")",
+                    HlslScalar.UInt => "uintBitsToFloat(" + E(a) + ")",
+                    _ => E(a, c.Type),
+                };
+            }
             case "asint":
                 return c.Args[0].Type.Scalar == HlslScalar.Float ? "floatBitsToInt(" + E(c.Args[0]) + ")" : E(c.Args[0], c.Type);
             case "asuint":
@@ -965,20 +965,20 @@ internal sealed class GodotShaderWriter
             case "firstbithigh":
             case "firstbitlow":
             case "reversebits":
-                {
-                    var a = E(c.Args[0], c.Type);
-                    var r = i.Glsl + "(" + a + ")";
-                    return c.Name == "reversebits" ? r : Convert(r, null, c.Type.WithScalar(HlslScalar.Int), c.Type);
-                }
+            {
+                var a = E(c.Args[0], c.Type);
+                var r = i.Glsl + "(" + a + ")";
+                return c.Name == "reversebits" ? r : Convert(r, null, c.Type.WithScalar(HlslScalar.Int), c.Type);
+            }
             case "f16tof32":
                 return "unpackHalf2x16(" + E(c.Args[0], HlslType.UInt) + ").x";
             case "f32tof16":
                 return "packHalf2x16(vec2(" + E(c.Args[0], HlslType.Float) + ", 0.0))";
             case "modf":
-                {
-                    var ft = c.Args[0].Type.WithScalar(HlslScalar.Float);
-                    return "modf(" + E(c.Args[0], ft) + ", " + E(c.Args[1]) + ")";
-                }
+            {
+                var ft = c.Args[0].Type.WithScalar(HlslScalar.Float);
+                return "modf(" + E(c.Args[0], ft) + ", " + E(c.Args[1]) + ")";
+            }
             case "mul":
                 return Mul(c);
             case "clip":
@@ -1069,25 +1069,25 @@ internal sealed class GodotShaderWriter
                 return "texture(" + tex + ", vec2(" + E(c.Args[1], HlslType.Float) + ", 0.5))";
             case "tex2Dlod":
             case "tex2Dbias":
-                {
-                    var (uv, w) = SplitFour(c.Args[1]);
-                    RequestFrameMipmaps(s, w);
-                    return (c.Name == "tex2Dlod" ? "textureLod(" : "texture(") + tex + ", " + UvText(uv, s.FrameTexture) + ", " + w + ")";
-                }
+            {
+                var (uv, w) = SplitFour(c.Args[1]);
+                RequestFrameMipmaps(s, w);
+                return (c.Name == "tex2Dlod" ? "textureLod(" : "texture(") + tex + ", " + UvText(uv, s.FrameTexture) + ", " + w + ")";
+            }
             case "tex1Dlod":
-                {
-                    var (uv, w) = SplitFour(c.Args[1]);
-                    return "textureLod(" + tex + ", vec2(" + Wrap(uv) + ".x, 0.5), " + w + ")";
-                }
+            {
+                var (uv, w) = SplitFour(c.Args[1]);
+                return "textureLod(" + tex + ", vec2(" + Wrap(uv) + ".x, 0.5), " + w + ")";
+            }
             case "tex2Dgrad":
                 RequestFrameMipmaps(s);
                 return "textureGrad(" + tex + ", " + Uv(c.Args[1], s.FrameTexture) + ", " + Dv(c.Args[2], s.FrameTexture) + ", " + Dv(c.Args[3], s.FrameTexture) + ")";
             case "tex2Dproj":
-                {
-                    var p = E(c.Args[1], c.Args[1].Type.IsVector && c.Args[1].Type.Rows == 3 ? V3 : V4);
-                    var w = c.Args[1].Type.Rows == 3 ? ".z" : ".w";
-                    return "texture(" + tex + ", " + UvText(Wrap(p) + ".xy / " + Wrap(p) + w, s.FrameTexture) + ")";
-                }
+            {
+                var p = E(c.Args[1], c.Args[1].Type.IsVector && c.Args[1].Type.Rows == 3 ? V3 : V4);
+                var w = c.Args[1].Type.Rows == 3 ? ".z" : ".w";
+                return "texture(" + tex + ", " + UvText(Wrap(p) + ".xy / " + Wrap(p) + w, s.FrameTexture) + ")";
+            }
             case "tex2Dfetch":
                 return "texelFetch(" + tex + ", ivec2(" + E(c.Args[1], V4) + ".xy), 0)";
             case "tex3D":
@@ -1099,10 +1099,10 @@ internal sealed class GodotShaderWriter
             case "texCUBElod":
             case "tex3Dbias":
             case "texCUBEbias":
-                {
-                    var p = E(c.Args[1], V4);
-                    return (c.Name.EndsWith("lod", StringComparison.Ordinal) ? "textureLod(" : "texture(") + tex + ", " + Wrap(p) + ".xyz, " + Wrap(p) + ".w)";
-                }
+            {
+                var p = E(c.Args[1], V4);
+                return (c.Name.EndsWith("lod", StringComparison.Ordinal) ? "textureLod(" : "texture(") + tex + ", " + Wrap(p) + ".xyz, " + Wrap(p) + ".w)";
+            }
             case "tex3Dgrad":
             case "texCUBEgrad":
                 return "textureGrad(" + tex + ", " + E(c.Args[1], V3) + ", " + E(c.Args[2], V3) + ", " + E(c.Args[3], V3) + ")";
@@ -1142,24 +1142,24 @@ internal sealed class GodotShaderWriter
                 return "texture(" + tex + ", " + Coord(c.Args[1]) + ")";
             case "SampleBias":
             case "SampleLevel":
-                {
-                    var level = E(c.Args[2], HlslType.Float);
-                    RequestFrameMipmaps(s, level);
-                    return (c.Name == "SampleLevel" ? "textureLod(" : "texture(") + tex + ", " + Coord(c.Args[1]) + ", " + level + ")";
-                }
+            {
+                var level = E(c.Args[2], HlslType.Float);
+                RequestFrameMipmaps(s, level);
+                return (c.Name == "SampleLevel" ? "textureLod(" : "texture(") + tex + ", " + Coord(c.Args[1]) + ", " + level + ")";
+            }
             case "SampleGrad":
                 RequestFrameMipmaps(s);
                 if (cube || volume)
                     return "textureGrad(" + tex + ", " + E(c.Args[1], V3) + ", " + E(c.Args[2], V3) + ", " + E(c.Args[3], V3) + ")";
                 return "textureGrad(" + tex + ", " + Uv(c.Args[1], s.FrameTexture) + ", " + Dv(c.Args[2], s.FrameTexture) + ", " + Dv(c.Args[3], s.FrameTexture) + ")";
             case "Load":
-                {
-                    var iv3 = HlslType.Vector(HlslScalar.Int, 3);
-                    var p = E(c.Args[0], c.Args[0].Type.IsVector && c.Args[0].Type.Rows >= 3 ? iv3 : HlslType.Vector(HlslScalar.Int, 2));
-                    var mip = c.Args[0].Type.Rows >= 3 ? Wrap(p) + ".z" : "0";
-                    var y = s.FrameTexture ? Wrap(p) + ".y" : "textureSize(" + tex + ", " + mip + ").y - 1 - " + Wrap(p) + ".y";
-                    return "texelFetch(" + tex + ", ivec2(" + Wrap(p) + ".x, " + y + "), " + mip + ")";
-                }
+            {
+                var iv3 = HlslType.Vector(HlslScalar.Int, 3);
+                var p = E(c.Args[0], c.Args[0].Type.IsVector && c.Args[0].Type.Rows >= 3 ? iv3 : HlslType.Vector(HlslScalar.Int, 2));
+                var mip = c.Args[0].Type.Rows >= 3 ? Wrap(p) + ".z" : "0";
+                var y = s.FrameTexture ? Wrap(p) + ".y" : "textureSize(" + tex + ", " + mip + ").y - 1 - " + Wrap(p) + ".y";
+                return "texelFetch(" + tex + ", ivec2(" + Wrap(p) + ".x, " + y + "), " + mip + ")";
+            }
         }
         throw new ShaderConversionException($"textures here have no '.{c.Name}()'");
     }
@@ -1432,21 +1432,21 @@ internal sealed class GodotShaderWriter
         switch (cond)
         {
             case BinaryExpr { Op: "&&" } both:
-                {
-                    var a = ConditionCap(both.Left);
-                    var b = ConditionCap(both.Right);
-                    return a == null ? b : b == null ? a : System.Math.Min(a.Value, b.Value);
-                }
+            {
+                var a = ConditionCap(both.Left);
+                var b = ConditionCap(both.Right);
+                return a == null ? b : b == null ? a : System.Math.Min(a.Value, b.Value);
+            }
             case BinaryExpr { Op: "<" or "<=" } cmp:
-                {
-                    long extra = cmp.Op == "<=" ? 1 : 0;
-                    if (_b.ConstInt(cmp.Right) is { } n)
-                        return n + extra;
-                    var limit = cmp.Right is CastExpr cast ? cast.Operand : cmp.Right is CallExpr { Kind: CallKind.Constructor, Args.Count: 1 } c ? c.Args[0] : cmp.Right;
-                    if (limit is NameExpr { Symbol.Kind: SymbolKind.Global } name && RangeMax?.Invoke(name.Name) is { } max)
-                        return (long)System.Math.Ceiling(max) + extra;
-                    return null;
-                }
+            {
+                long extra = cmp.Op == "<=" ? 1 : 0;
+                if (_b.ConstInt(cmp.Right) is { } n)
+                    return n + extra;
+                var limit = cmp.Right is CastExpr cast ? cast.Operand : cmp.Right is CallExpr { Kind: CallKind.Constructor, Args.Count: 1 } c ? c.Args[0] : cmp.Right;
+                if (limit is NameExpr { Symbol.Kind: SymbolKind.Global } name && RangeMax?.Invoke(name.Name) is { } max)
+                    return (long)System.Math.Ceiling(max) + extra;
+                return null;
+            }
         }
         return null;
     }

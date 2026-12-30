@@ -1305,21 +1305,21 @@ internal static partial class PackageNodeTable
                     s.In(input, node, port, 0d);
                     break;
                 case "timespan":
-                    {
-                        string total = s.Add("SpanTotalSeconds");
-                        s.In(input, total, "span");
-                        string single = s.Add("ToFloat", "double");
-                        s.Wire(total, "seconds", single, "value");
-                        s.Wire(single, "result", node, port);
-                        break;
-                    }
+                {
+                    string total = s.Add("SpanTotalSeconds");
+                    s.In(input, total, "span");
+                    string single = s.Add("ToFloat", "double");
+                    s.Wire(total, "seconds", single, "value");
+                    s.Wire(single, "result", node, port);
+                    break;
+                }
                 default:
-                    {
-                        string single = s.Add("ToFloat", unit);
-                        s.In(input, single, "value", 0d);
-                        s.Wire(single, "result", node, port);
-                        break;
-                    }
+                {
+                    string single = s.Add("ToFloat", unit);
+                    s.In(input, single, "value", 0d);
+                    s.Wire(single, "result", node, port);
+                    break;
+                }
             }
         }
 

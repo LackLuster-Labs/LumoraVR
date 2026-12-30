@@ -266,26 +266,26 @@ internal sealed class ParticleColliderSnapshot
                 seen.Carried = IsCarried(collider, slot);
                 break;
             case MeshCollider mesh:
+            {
+                // the tree or hull itself, a big one builds on the pool and a changed mesh gets a new one, both land here
+                var data = ConvexHullPointSource.GetMesh(mesh.Mesh.Target);
+                seen.Carried = mesh.Convex.Value || IsCarried(collider, slot);
+                seen.Version = data?.VertexCount ?? -1;
+                if (data != null && data.VertexCount > 0)
                 {
-                    // the tree or hull itself, a big one builds on the pool and a changed mesh gets a new one, both land here
-                    var data = ConvexHullPointSource.GetMesh(mesh.Mesh.Target);
-                    seen.Carried = mesh.Convex.Value || IsCarried(collider, slot);
-                    seen.Version = data?.VertexCount ?? -1;
-                    if (data != null && data.VertexCount > 0)
-                    {
-                        var shapes = ParticleMeshShapes.Of(data);
-                        seen.Shape = seen.Carried ? shapes.Hull(data) : shapes.Tree(data);
-                    }
-                    break;
+                    var shapes = ParticleMeshShapes.Of(data);
+                    seen.Shape = seen.Carried ? shapes.Hull(data) : shapes.Tree(data);
                 }
+                break;
+            }
             case ConvexHullCollider hull:
-                {
-                    var points = hull.GetHullPoints();
-                    seen.Version = hull.HullVersion;
-                    seen.A = new float3(points.Count, 0f, 0f);
-                    seen.B = points.Count > 0 ? points[0] : float3.Zero;
-                    break;
-                }
+            {
+                var points = hull.GetHullPoints();
+                seen.Version = hull.HullVersion;
+                seen.A = new float3(points.Count, 0f, 0f);
+                seen.B = points.Count > 0 ? points[0] : float3.Zero;
+                break;
+            }
         }
         return seen;
     }
@@ -322,73 +322,73 @@ internal sealed class ParticleColliderSnapshot
         switch (collider)
         {
             case BoxCollider box:
-                {
-                    var size = box.Size.Value;
-                    var half = new float3(
-                        MathF.Max(MathF.Abs(size.x) * absolute.x, 1e-4f),
-                        MathF.Max(MathF.Abs(size.y) * absolute.y, 1e-4f),
-                        MathF.Max(MathF.Abs(size.z) * absolute.z, 1e-4f)) * 0.5f;
-                    return set.AddBox(collider, position, rotation, offset * scale, half, trigger);
-                }
+            {
+                var size = box.Size.Value;
+                var half = new float3(
+                    MathF.Max(MathF.Abs(size.x) * absolute.x, 1e-4f),
+                    MathF.Max(MathF.Abs(size.y) * absolute.y, 1e-4f),
+                    MathF.Max(MathF.Abs(size.z) * absolute.z, 1e-4f)) * 0.5f;
+                return set.AddBox(collider, position, rotation, offset * scale, half, trigger);
+            }
             case SphereCollider sphere:
-                {
-                    float radius = MathF.Max(1e-4f, MathF.Abs(sphere.Radius.Value) * MathF.Max(absolute.x, MathF.Max(absolute.y, absolute.z)));
-                    return set.AddSphere(collider, position + rotation * (offset * scale), radius, trigger);
-                }
+            {
+                float radius = MathF.Max(1e-4f, MathF.Abs(sphere.Radius.Value) * MathF.Max(absolute.x, MathF.Max(absolute.y, absolute.z)));
+                return set.AddSphere(collider, position + rotation * (offset * scale), radius, trigger);
+            }
             case CapsuleCollider capsule:
-                {
-                    float radius = MathF.Max(1e-4f, MathF.Abs(capsule.Radius.Value) * MathF.Max(absolute.x, absolute.z));
-                    float height = MathF.Max(2f * radius, MathF.Abs(capsule.Height.Value) * absolute.y);
-                    return set.AddCapsule(collider, position, rotation, offset * scale, radius, height * 0.5f - radius, trigger);
-                }
+            {
+                float radius = MathF.Max(1e-4f, MathF.Abs(capsule.Radius.Value) * MathF.Max(absolute.x, absolute.z));
+                float height = MathF.Max(2f * radius, MathF.Abs(capsule.Height.Value) * absolute.y);
+                return set.AddCapsule(collider, position, rotation, offset * scale, radius, height * 0.5f - radius, trigger);
+            }
             case CylinderCollider cylinder:
-                {
-                    float radius = MathF.Max(1e-4f, MathF.Abs(cylinder.Radius.Value) * MathF.Max(absolute.x, absolute.z));
-                    float height = MathF.Max(1e-4f, MathF.Abs(cylinder.Height.Value) * absolute.y);
-                    return set.AddCylinder(collider, position, rotation, offset * scale, radius, height * 0.5f, trigger);
-                }
+            {
+                float radius = MathF.Max(1e-4f, MathF.Abs(cylinder.Radius.Value) * MathF.Max(absolute.x, absolute.z));
+                float height = MathF.Max(1e-4f, MathF.Abs(cylinder.Height.Value) * absolute.y);
+                return set.AddCylinder(collider, position, rotation, offset * scale, radius, height * 0.5f, trigger);
+            }
             case ConeCollider cone:
+            {
+                if (!Scaled(ref scale))
+                    return false;
+                float height = cone.Height.Value;
+                // a negative height puts the point at the bottom, same cone with its own y turned over
+                if (height < 0f)
                 {
-                    if (!Scaled(ref scale))
-                        return false;
-                    float height = cone.Height.Value;
-                    // a negative height puts the point at the bottom, same cone with its own y turned over
-                    if (height < 0f)
-                    {
-                        scale = new float3(scale.x, -scale.y, scale.z);
-                        offset = new float3(offset.x, -offset.y, offset.z);
-                    }
-                    return set.AddCone(collider, position, rotation, scale, offset, MathF.Abs(cone.Radius.Value), MathF.Abs(height) * 0.5f, trigger);
+                    scale = new float3(scale.x, -scale.y, scale.z);
+                    offset = new float3(offset.x, -offset.y, offset.z);
                 }
+                return set.AddCone(collider, position, rotation, scale, offset, MathF.Abs(cone.Radius.Value), MathF.Abs(height) * 0.5f, trigger);
+            }
             case TriangleCollider triangle:
-                {
-                    // a body that simulates carries no lone triangle
-                    if (IsCarried(collider, slot) || !Scaled(ref scale))
-                        return false;
-                    return set.AddTriangle(collider, position, rotation, scale, offset, triangle.A.Value, triangle.B.Value, triangle.C.Value, trigger);
-                }
+            {
+                // a body that simulates carries no lone triangle
+                if (IsCarried(collider, slot) || !Scaled(ref scale))
+                    return false;
+                return set.AddTriangle(collider, position, rotation, scale, offset, triangle.A.Value, triangle.B.Value, triangle.C.Value, trigger);
+            }
             case MeshCollider mesh:
+            {
+                var data = ConvexHullPointSource.GetMesh(mesh.Mesh.Target);
+                if (data == null || data.VertexCount == 0 || !Scaled(ref scale))
+                    return false;
+                var shapes = ParticleMeshShapes.Of(data);
+                // a simulated body only carries convex shapes, so there a mesh is its hull
+                if (mesh.Convex.Value || IsCarried(collider, slot))
                 {
-                    var data = ConvexHullPointSource.GetMesh(mesh.Mesh.Target);
-                    if (data == null || data.VertexCount == 0 || !Scaled(ref scale))
-                        return false;
-                    var shapes = ParticleMeshShapes.Of(data);
-                    // a simulated body only carries convex shapes, so there a mesh is its hull
-                    if (mesh.Convex.Value || IsCarried(collider, slot))
-                    {
-                        var hull = shapes.Hull(data);
-                        return hull != null && set.AddConvex(collider, position, rotation, scale, offset, hull, trigger);
-                    }
-                    var tree = shapes.Tree(data);
-                    return tree != null && set.AddMesh(collider, position, rotation, scale, offset, tree, trigger);
-                }
-            case ConvexHullCollider hullCollider:
-                {
-                    if (!Scaled(ref scale))
-                        return false;
-                    var hull = HullOf(hullCollider);
+                    var hull = shapes.Hull(data);
                     return hull != null && set.AddConvex(collider, position, rotation, scale, offset, hull, trigger);
                 }
+                var tree = shapes.Tree(data);
+                return tree != null && set.AddMesh(collider, position, rotation, scale, offset, tree, trigger);
+            }
+            case ConvexHullCollider hullCollider:
+            {
+                if (!Scaled(ref scale))
+                    return false;
+                var hull = HullOf(hullCollider);
+                return hull != null && set.AddConvex(collider, position, rotation, scale, offset, hull, trigger);
+            }
             default:
                 return false;
         }
@@ -417,22 +417,22 @@ internal sealed class ParticleColliderSnapshot
         switch (collider)
         {
             case CapsuleCollider capsule:
-                {
-                    float standing = MathF.Max(controller.StandingHeight, 0.01f);
-                    float target = controller.IsCrouching ? controller.CrouchHeight : controller.StandingHeight;
-                    float share = System.Math.Clamp(target / standing, 0.05f, 1f);
-                    float full = MathF.Max(capsule.Height.Value, 0.01f);
-                    float height = full * share;
-                    float radius = MathF.Min(MathF.Max(capsule.Radius.Value, 0.001f), height * 0.5f);
-                    var centre = new float3(offset.x, offset.y - (full - height) * 0.5f, offset.z) * scale;
-                    return set.AddCapsule(collider, position, rotation, centre, radius * scale, (height * 0.5f - radius) * scale, false);
-                }
+            {
+                float standing = MathF.Max(controller.StandingHeight, 0.01f);
+                float target = controller.IsCrouching ? controller.CrouchHeight : controller.StandingHeight;
+                float share = System.Math.Clamp(target / standing, 0.05f, 1f);
+                float full = MathF.Max(capsule.Height.Value, 0.01f);
+                float height = full * share;
+                float radius = MathF.Min(MathF.Max(capsule.Radius.Value, 0.001f), height * 0.5f);
+                var centre = new float3(offset.x, offset.y - (full - height) * 0.5f, offset.z) * scale;
+                return set.AddCapsule(collider, position, rotation, centre, radius * scale, (height * 0.5f - radius) * scale, false);
+            }
             case BoxCollider box:
-                {
-                    var size = box.Size.Value * scale;
-                    var half = new float3(MathF.Max(MathF.Abs(size.x), 1e-4f), MathF.Max(MathF.Abs(size.y), 1e-4f), MathF.Max(MathF.Abs(size.z), 1e-4f)) * 0.5f;
-                    return set.AddBox(collider, position, rotation, offset * scale, half, false);
-                }
+            {
+                var size = box.Size.Value * scale;
+                var half = new float3(MathF.Max(MathF.Abs(size.x), 1e-4f), MathF.Max(MathF.Abs(size.y), 1e-4f), MathF.Max(MathF.Abs(size.z), 1e-4f)) * 0.5f;
+                return set.AddBox(collider, position, rotation, offset * scale, half, false);
+            }
             case SphereCollider sphere:
                 return set.AddSphere(collider, position + rotation * (offset * scale), MathF.Max(1e-4f, MathF.Abs(sphere.Radius.Value) * scale), false);
             default:

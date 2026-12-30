@@ -11,16 +11,16 @@ namespace Lumora.Core.Components.UI;
 public class ContextMenuRootEntry : Component
 {
 
-    public readonly Sync<string> Label = new();
-    public readonly Sync<string> IconPath = new();
-    public readonly Sync<bool> IsEnabled = new();
-    public readonly Sync<bool> IsToggle = new();
-    public readonly Sync<bool> IsToggled = new();
+    public readonly Sync<string> Label     = new();
+    public readonly Sync<string> IconPath  = new();
+    public readonly Sync<bool>   IsEnabled = new();
+    public readonly Sync<bool>   IsToggle  = new();
+    public readonly Sync<bool>   IsToggled = new();
 
-    public readonly Sync<int> Priority = new();
+    public readonly Sync<int>    Priority  = new();
 
     // slice colour and word colour, white = none like on ContextMenuEntry
-    public readonly Sync<colorHDR> Tint = new();
+    public readonly Sync<colorHDR> Tint     = new();
     public readonly Sync<colorHDR> TextTint = new();
 
     // when set, pressing navigates into SubPage instead of firing Pressed
@@ -32,24 +32,24 @@ public class ContextMenuRootEntry : Component
     {
         base.OnInit();
         // null and empty label mean the same
-        Label.Value = "";
-        IconPath.Value = "";
+        Label.Value     = "";
+        IconPath.Value  = "";
         IsEnabled.Value = true;
-        Tint.Value = colorHDR.White;
-        TextTint.Value = colorHDR.White;
+        Tint.Value      = colorHDR.White;
+        TextTint.Value  = colorHDR.White;
     }
 
     public ContextMenuItem ToMenuItem()
     {
         var item = new ContextMenuItem
         {
-            Label = Label.Value,
-            IconPath = string.IsNullOrEmpty(IconPath.Value) ? null : IconPath.Value,
+            Label     = Label.Value,
+            IconPath  = string.IsNullOrEmpty(IconPath.Value) ? null : IconPath.Value,
             IsEnabled = IsEnabled.Value,
-            IsToggle = IsToggle.Value,
+            IsToggle  = IsToggle.Value,
             IsToggled = IsToggled.Value,
-            SubPage = SubPage,
-            Personal = true,
+            SubPage   = SubPage,
+            Personal  = true,
         };
         // without this a tint changed while the ring is open doesnt show
         item.Refresh = Paint;

@@ -100,65 +100,65 @@ internal static partial class PackageNodeTable
         switch (type)
         {
             case "bool":
-                {
-                    string pick = s.Add("Conditional", "string");
-                    s.In(theirInput, pick, "condition");
-                    s.Set(pick, "whenTrue", "True");
-                    s.Set(pick, "whenFalse", "False");
-                    return pick;
-                }
+            {
+                string pick = s.Add("Conditional", "string");
+                s.In(theirInput, pick, "condition");
+                s.Set(pick, "whenTrue", "True");
+                s.Set(pick, "whenFalse", "False");
+                return pick;
+            }
             case "char":
-                {
-                    string text = s.Add("CharToText");
-                    s.In(theirInput, text, "character");
-                    return text;
-                }
+            {
+                string text = s.Add("CharToText");
+                s.In(theirInput, text, "character");
+                return text;
+            }
             case "float2" or "float3" or "float4" or "int2" or "int3" or "int4" or "bool2" or "bool3" or "bool4" or "colorHDR":
+            {
+                bool color = type == "colorHDR";
+                int count = color ? 4 : type[^1] - '0';
+                string lane = color ? "float" : type[..^1];
+                string split = color ? s.Add("SplitColor", "colorHDR") : s.Add("SplitVector", type);
+                s.In(theirInput, split, color ? "value" : "vector");
+                var parts = new List<(string? Node, string? Port, string? Text)> { (null, null, "[") };
+                for (int i = 0; i < count; i++)
                 {
-                    bool color = type == "colorHDR";
-                    int count = color ? 4 : type[^1] - '0';
-                    string lane = color ? "float" : type[..^1];
-                    string split = color ? s.Add("SplitColor", "colorHDR") : s.Add("SplitVector", type);
-                    s.In(theirInput, split, color ? "value" : "vector");
-                    var parts = new List<(string? Node, string? Port, string? Text)> { (null, null, "[") };
-                    for (int i = 0; i < count; i++)
+                    if (i > 0)
+                        parts.Add((null, null, "; "));
+                    string port = color ? "rgba"[i].ToString() : "xyzw"[i].ToString();
+                    if (lane == "bool")
                     {
-                        if (i > 0)
-                            parts.Add((null, null, "; "));
-                        string port = color ? "rgba"[i].ToString() : "xyzw"[i].ToString();
-                        if (lane == "bool")
-                        {
-                            string pick = s.Add("Conditional", "string");
-                            s.Wire(split, port, pick, "condition");
-                            s.Set(pick, "whenTrue", "True");
-                            s.Set(pick, "whenFalse", "False");
-                            parts.Add((pick, "result", null));
-                        }
-                        else
-                        {
-                            string number = s.Add("ToText", lane);
-                            s.Wire(split, port, number, "value");
-                            parts.Add((number, "result", null));
-                        }
+                        string pick = s.Add("Conditional", "string");
+                        s.Wire(split, port, pick, "condition");
+                        s.Set(pick, "whenTrue", "True");
+                        s.Set(pick, "whenFalse", "False");
+                        parts.Add((pick, "result", null));
                     }
-                    // our colours are sRGB so ColorX text writes the sRGB profile
-                    parts.Add((null, null, token == "ColorX" ? "; sRGB]" : "]"));
-                    string join = s.Add("Concat", string.Join(",", Enumerable.Repeat("string", parts.Count)));
-                    for (int i = 0; i < parts.Count; i++)
+                    else
                     {
-                        if (parts[i].Text != null)
-                            s.Set(join, Lettered(i), parts[i].Text!);
-                        else
-                            s.Wire(parts[i].Node!, parts[i].Port!, join, Lettered(i));
+                        string number = s.Add("ToText", lane);
+                        s.Wire(split, port, number, "value");
+                        parts.Add((number, "result", null));
                     }
-                    return join;
                 }
+                // our colours are sRGB so ColorX text writes the sRGB profile
+                parts.Add((null, null, token == "ColorX" ? "; sRGB]" : "]"));
+                string join = s.Add("Concat", string.Join(",", Enumerable.Repeat("string", parts.Count)));
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    if (parts[i].Text != null)
+                        s.Set(join, Lettered(i), parts[i].Text!);
+                    else
+                        s.Wire(parts[i].Node!, parts[i].Port!, join, Lettered(i));
+                }
+                return join;
+            }
             default:
-                {
-                    string text = s.Add("ToText", type);
-                    s.In(theirInput, text, "value");
-                    return text;
-                }
+            {
+                string text = s.Add("ToText", type);
+                s.In(theirInput, text, "value");
+                return text;
+            }
         }
     }
 }

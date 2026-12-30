@@ -95,23 +95,23 @@ public static class AudioDecoders
                 case ClipFormat.Wav:
                     return TryDecodeWav(bytes.Span, cap, out clip, out error);
                 case ClipFormat.Ogg:
+                {
+                    string? vorbis;
+                    try
                     {
-                        string? vorbis;
-                        try
-                        {
-                            if (TryDecodeOgg(bytes, cap, out clip, out vorbis))
-                                return true;
-                        }
-                        catch (Exception ex)
-                        {
-                            vorbis = $"the audio could not be decoded: {ex.Message}";
-                        }
-                        // a grouped file can carry its Opus stream after another one
-                        if (TryDecodeLayout(bytes, ClipFormat.Opus, 0, cap, out clip, out _))
+                        if (TryDecodeOgg(bytes, cap, out clip, out vorbis))
                             return true;
-                        error = vorbis;
-                        return false;
                     }
+                    catch (Exception ex)
+                    {
+                        vorbis = $"the audio could not be decoded: {ex.Message}";
+                    }
+                    // a grouped file can carry its Opus stream after another one
+                    if (TryDecodeLayout(bytes, ClipFormat.Opus, 0, cap, out clip, out _))
+                        return true;
+                    error = vorbis;
+                    return false;
+                }
                 case ClipFormat.Mp3:
                     return TryDecodeMp3(bytes, cap, out clip, out error);
                 case ClipFormat.Flac:
@@ -162,48 +162,48 @@ public static class AudioDecoders
                 case ClipFormat.Mp4:
                 case ClipFormat.Adts:
                 case ClipFormat.Opus:
-                    {
-                        var layout = ReadLayout(format, reader, start, out error);
-                        if (layout == null)
-                            return false;
-                        probe = new ClipProbe(format, layout, stream.Length);
-                        return true;
-                    }
+                {
+                    var layout = ReadLayout(format, reader, start, out error);
+                    if (layout == null)
+                        return false;
+                    probe = new ClipProbe(format, layout, stream.Length);
+                    return true;
+                }
                 case ClipFormat.Wav:
-                    {
-                        if (!WavLayout.TryRead(reader, out var layout, out error))
-                            return false;
-                        probe = new ClipProbe(format, layout.Channels, layout.SampleRate, layout.Frames, stream.Length, layout, null);
-                        return true;
-                    }
+                {
+                    if (!WavLayout.TryRead(reader, out var layout, out error))
+                        return false;
+                    probe = new ClipProbe(format, layout.Channels, layout.SampleRate, layout.Frames, stream.Length, layout, null);
+                    return true;
+                }
                 case ClipFormat.Ogg:
+                {
+                    var pages = OggPageIndex.Build(reader, out error);
+                    if (pages == null)
                     {
-                        var pages = OggPageIndex.Build(reader, out error);
-                        if (pages == null)
-                        {
-                            // a grouped file can carry its Opus stream after another one
-                            if (ReadLayout(ClipFormat.Opus, reader, 0, out _) is not { } opus)
-                                return false;
-                            probe = new ClipProbe(ClipFormat.Opus, opus, stream.Length);
-                            error = null;
-                            return true;
-                        }
-                        probe = new ClipProbe(format, pages.Channels, pages.SampleRate, pages.Frames, stream.Length, default, null, pages);
+                        // a grouped file can carry its Opus stream after another one
+                        if (ReadLayout(ClipFormat.Opus, reader, 0, out _) is not { } opus)
+                            return false;
+                        probe = new ClipProbe(ClipFormat.Opus, opus, stream.Length);
+                        error = null;
                         return true;
                     }
+                    probe = new ClipProbe(format, pages.Channels, pages.SampleRate, pages.Frames, stream.Length, default, null, pages);
+                    return true;
+                }
                 case ClipFormat.Mp3:
+                {
+                    var index = MpegFrameIndex.Build(reader, out error);
+                    if (index == null)
+                        return false;
+                    if (index.OutputFrames <= 0)
                     {
-                        var index = MpegFrameIndex.Build(reader, out error);
-                        if (index == null)
-                            return false;
-                        if (index.OutputFrames <= 0)
-                        {
-                            error = "this MP3 decoded to nothing.";
-                            return false;
-                        }
-                        probe = new ClipProbe(format, index.Channels, index.SampleRate, index.OutputFrames, stream.Length, default, index);
-                        return true;
+                        error = "this MP3 decoded to nothing.";
+                        return false;
                     }
+                    probe = new ClipProbe(format, index.Channels, index.SampleRate, index.OutputFrames, stream.Length, default, index);
+                    return true;
+                }
                 default:
                     error = NotAudio;
                     return false;

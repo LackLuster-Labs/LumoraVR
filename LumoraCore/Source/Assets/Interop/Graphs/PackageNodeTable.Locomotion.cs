@@ -234,47 +234,47 @@ internal static partial class PackageNodeTable
         switch (subject?.Class)
         {
             case "GetActiveLocomotionModule" when type != null:
+            {
+                string mode = s.Add("LocomotionMode");
+                UserOrMachine(s, subject, "User", mode, "user");
+                node = s.Add("IsSame", "locomotionKind");
+                s.Wire(mode, "kind", node, "a");
+                s.Set(node, "b", type switch
                 {
-                    string mode = s.Add("LocomotionMode");
-                    UserOrMachine(s, subject, "User", mode, "user");
-                    node = s.Add("IsSame", "locomotionKind");
-                    s.Wire(mode, "kind", node, "a");
-                    s.Set(node, "b", type switch
-                    {
-                        "PhysicalLocomotion" => "Walk",
-                        "NoclipLocomotion" => "Noclip",
-                        "TeleportLocomotion" => "Teleport",
-                        _ => "Other",
-                    });
-                    port = "same";
-                    break;
-                }
+                    "PhysicalLocomotion" => "Walk",
+                    "NoclipLocomotion" => "Noclip",
+                    "TeleportLocomotion" => "Teleport",
+                    _ => "Other",
+                });
+                port = "same";
+                break;
+            }
             case "UserActiveViewTargettingController" when type != null:
+            {
+                string? view = type switch
                 {
-                    string? view = type switch
-                    {
-                        "FirstPersonTargettingController" => "FirstPerson",
-                        "ThirdPersonTargettingController" => "ThirdPerson",
-                        "FreeformTargettingController" => "FreeCam",
-                        _ => null,
-                    };
-                    if (view == null)
-                        break;
-                    string device = s.Add("UserDevice");
-                    UserOrMachine(s, subject, "User", device, "user");
-                    string presence = s.Add("UserPresence");
-                    UserOrMachine(s, subject, "User", presence, "user");
-                    string same = s.Add("IsSame", "desktopViewMode");
-                    s.Wire(device, "viewMode", same, "a");
-                    s.Set(same, "b", view);
-                    string flat = s.Add("Not", "bool");
-                    s.Wire(presence, "vr", flat, "value");
-                    node = s.Add("And", "bool,bool");
-                    s.Wire(same, "same", node, "a");
-                    s.Wire(flat, "result", node, "b");
-                    port = "result";
+                    "FirstPersonTargettingController" => "FirstPerson",
+                    "ThirdPersonTargettingController" => "ThirdPerson",
+                    "FreeformTargettingController" => "FreeCam",
+                    _ => null,
+                };
+                if (view == null)
                     break;
-                }
+                string device = s.Add("UserDevice");
+                UserOrMachine(s, subject, "User", device, "user");
+                string presence = s.Add("UserPresence");
+                UserOrMachine(s, subject, "User", presence, "user");
+                string same = s.Add("IsSame", "desktopViewMode");
+                s.Wire(device, "viewMode", same, "a");
+                s.Set(same, "b", view);
+                string flat = s.Add("Not", "bool");
+                s.Wire(presence, "vr", flat, "value");
+                node = s.Add("And", "bool,bool");
+                s.Wire(same, "same", node, "a");
+                s.Wire(flat, "result", node, "b");
+                port = "result";
+                break;
+            }
         }
         if (node == null || port == null)
         {

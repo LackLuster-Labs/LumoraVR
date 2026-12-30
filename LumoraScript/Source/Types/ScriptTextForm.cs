@@ -26,12 +26,12 @@ public static class ScriptTextForm
             case ScriptTypeKind.Float: return ((float)(value ?? 0f)).ToString("R", Invariant);
             case ScriptTypeKind.Double: return ((double)(value ?? 0d)).ToString("R", Invariant);
             case ScriptTypeKind.Vector:
-                {
-                    var parts = new string[type.Leaves.Length];
-                    for (int i = 0; i < parts.Length; i++)
-                        parts[i] = Leaf(type.Leaves[i].Get(value!));
-                    return string.Join(",", parts);
-                }
+            {
+                var parts = new string[type.Leaves.Length];
+                for (int i = 0; i < parts.Length; i++)
+                    parts[i] = Leaf(type.Leaves[i].Get(value!));
+                return string.Join(",", parts);
+            }
             case ScriptTypeKind.Coded:
                 return type.Codec!.Format(value!);
             default:
@@ -71,24 +71,24 @@ public static class ScriptTextForm
                 value = precise;
                 return true;
             case ScriptTypeKind.Vector:
+            {
+                // "[1; 2]" and "(1, 2)" read as "1,2"
+                string inner = text.Trim();
+                if (inner.Length >= 2 && ((inner[0] == '[' && inner[^1] == ']') || (inner[0] == '(' && inner[^1] == ')')))
+                    inner = inner[1..^1];
+                var parts = inner.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length != type.Leaves.Length)
+                    return false;
+                var boxed = Activator.CreateInstance(type.ClrType)!;
+                for (int i = 0; i < parts.Length; i++)
                 {
-                    // "[1; 2]" and "(1, 2)" read as "1,2"
-                    string inner = text.Trim();
-                    if (inner.Length >= 2 && ((inner[0] == '[' && inner[^1] == ']') || (inner[0] == '(' && inner[^1] == ')')))
-                        inner = inner[1..^1];
-                    var parts = inner.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length != type.Leaves.Length)
+                    if (!TryLeaf(type.Leaves[i].ClrType, parts[i], out var lane))
                         return false;
-                    var boxed = Activator.CreateInstance(type.ClrType)!;
-                    for (int i = 0; i < parts.Length; i++)
-                    {
-                        if (!TryLeaf(type.Leaves[i].ClrType, parts[i], out var lane))
-                            return false;
-                        type.Leaves[i].Set(boxed, lane);
-                    }
-                    value = boxed;
-                    return true;
+                    type.Leaves[i].Set(boxed, lane);
                 }
+                value = boxed;
+                return true;
+            }
             case ScriptTypeKind.Coded:
                 return type.Codec!.TryParse(text, out value);
             default:

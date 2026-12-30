@@ -121,30 +121,30 @@ public static class PoiyomiSourceTrim
                 switch (directive)
                 {
                     case "if":
-                        {
-                            bool v = active && Condition(rest, pass.Macros);
-                            stack.Add((v, v));
-                            break;
-                        }
+                    {
+                        bool v = active && Condition(rest, pass.Macros);
+                        stack.Add((v, v));
+                        break;
+                    }
                     case "elif":
-                        {
-                            if (stack.Count == 0)
-                                return false;
-                            var (_, taken) = stack[^1];
-                            stack.RemoveAt(stack.Count - 1);
-                            bool v = Active() && !taken && Condition(rest, pass.Macros);
-                            stack.Add((v, taken || v));
-                            break;
-                        }
+                    {
+                        if (stack.Count == 0)
+                            return false;
+                        var (_, taken) = stack[^1];
+                        stack.RemoveAt(stack.Count - 1);
+                        bool v = Active() && !taken && Condition(rest, pass.Macros);
+                        stack.Add((v, taken || v));
+                        break;
+                    }
                     case "else":
-                        {
-                            if (stack.Count == 0)
-                                return false;
-                            var (_, taken) = stack[^1];
-                            stack.RemoveAt(stack.Count - 1);
-                            stack.Add((Active() && !taken, true));
-                            break;
-                        }
+                    {
+                        if (stack.Count == 0)
+                            return false;
+                        var (_, taken) = stack[^1];
+                        stack.RemoveAt(stack.Count - 1);
+                        stack.Add((Active() && !taken, true));
+                        break;
+                    }
                     case "endif":
                         if (stack.Count == 0)
                             return false;

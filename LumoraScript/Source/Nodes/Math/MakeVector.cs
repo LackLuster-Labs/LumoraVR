@@ -10,15 +10,15 @@ namespace Lumora.Script;
     Keywords = "pack, construct vector, float2, float3, float4, compose")]
 public sealed class MakeVector : ValueNode
 {
-    [WasmBody(nameof(Two))][return: Port("vector")] public static float2 Run(float x, float y) => new(x, y);
-    [WasmBody(nameof(Three))][return: Port("vector")] public static float3 Run(float x, float y, float z) => new(x, y, z);
-    [WasmBody(nameof(Four))][return: Port("vector")] public static float4 Run(float x, float y, float z, float w) => new(x, y, z, w);
-    [WasmBody(nameof(Two))][return: Port("vector")] public static int2 Run(int x, int y) => new(x, y);
-    [WasmBody(nameof(Three))][return: Port("vector")] public static int3 Run(int x, int y, int z) => new(x, y, z);
-    [WasmBody(nameof(Four))][return: Port("vector")] public static int4 Run(int x, int y, int z, int w) => new(x, y, z, w);
-    [WasmBody(nameof(FlagsTwo))][return: Port("vector")] public static bool2 Run(bool x, bool y) => new(x, y);
-    [WasmBody(nameof(FlagsThree))][return: Port("vector")] public static bool3 Run(bool x, bool y, bool z) => new(x, y, z);
-    [WasmBody(nameof(FlagsFour))][return: Port("vector")] public static bool4 Run(bool x, bool y, bool z, bool w) => new(x, y, z, w);
+    [WasmBody(nameof(Two))] [return: Port("vector")] public static float2 Run(float x, float y) => new(x, y);
+    [WasmBody(nameof(Three))] [return: Port("vector")] public static float3 Run(float x, float y, float z) => new(x, y, z);
+    [WasmBody(nameof(Four))] [return: Port("vector")] public static float4 Run(float x, float y, float z, float w) => new(x, y, z, w);
+    [WasmBody(nameof(Two))] [return: Port("vector")] public static int2 Run(int x, int y) => new(x, y);
+    [WasmBody(nameof(Three))] [return: Port("vector")] public static int3 Run(int x, int y, int z) => new(x, y, z);
+    [WasmBody(nameof(Four))] [return: Port("vector")] public static int4 Run(int x, int y, int z, int w) => new(x, y, z, w);
+    [WasmBody(nameof(FlagsTwo))] [return: Port("vector")] public static bool2 Run(bool x, bool y) => new(x, y);
+    [WasmBody(nameof(FlagsThree))] [return: Port("vector")] public static bool3 Run(bool x, bool y, bool z) => new(x, y, z);
+    [WasmBody(nameof(FlagsFour))] [return: Port("vector")] public static bool4 Run(bool x, bool y, bool z, bool w) => new(x, y, z, w);
 
     // each input into its lane, a flag lane as 0 or 1 like the body's bool
     private static void Lanes(WasmBodyWriter w, int lanes, bool flags)

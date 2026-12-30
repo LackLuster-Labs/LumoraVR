@@ -996,43 +996,43 @@ internal static partial class PackageNodeTable
                         return false;
                     break;
                 case "ValueSource" or "ObjectValueSource" or "ReferenceSource":
+                {
+                    // a source pointing at nothing fails the write in the package too
+                    // one pointing at something that didn't import writes nothing and flow goes on as if it had, same
+                    // as such a drive being dropped
+                    var element = WorldOf(s.Index, target, "Source");
+                    if (element == null)
                     {
-                        // a source pointing at nothing fails the write in the package too
-                        // one pointing at something that didn't import writes nothing and flow goes on as if it had, same
-                        // as such a drive being dropped
-                        var element = WorldOf(s.Index, target, "Source");
-                        if (element == null)
+                        string? id = SourceIdOf(s.Index, target);
+                        if (s.Index.TryNode(id, out var inGraph, out _))
                         {
-                            string? id = SourceIdOf(s.Index, target);
-                            if (s.Index.TryNode(id, out var inGraph, out _))
-                            {
-                                if (!inGraph.Class.EndsWith("+Store", StringComparison.Ordinal)
-                                    || !s.Index.Nodes.TryGetValue(inGraph.Ref("Node") ?? string.Empty, out var served))
-                                    return false;
-                                variable = StoreVariable(s, served)
-                                    ?? (Holder(s, served) is { } kept ? kept is ISyncRef ? new ReferenceVar(kept) : new FieldVar(kept) : null);
-                                if (variable == null)
-                                    return false;
-                                break;
-                            }
-                            if (id != null && !s.Index.Holds(id))
+                            if (!inGraph.Class.EndsWith("+Store", StringComparison.Ordinal)
+                                || !s.Index.Nodes.TryGetValue(inGraph.Ref("Node") ?? string.Empty, out var served))
                                 return false;
-                            if (id == null)
-                            {
-                                s.OpThrough("", "OnFail");
-                                return true;
-                            }
-                            if (LegacyAdapterWrite(s, id))
-                                return true;
-                            s.Problem($"writes into {s.Index.Describe(id)}; the write is left out");
-                            s.OpThrough("", "OnWritten");
+                            variable = StoreVariable(s, served)
+                                ?? (Holder(s, served) is { } kept ? kept is ISyncRef ? new ReferenceVar(kept) : new FieldVar(kept) : null);
+                            if (variable == null)
+                                return false;
+                            break;
+                        }
+                        if (id != null && !s.Index.Holds(id))
+                            return false;
+                        if (id == null)
+                        {
+                            s.OpThrough("", "OnFail");
                             return true;
                         }
-                        if (WrittenType(s) != null && Own(s.Node.Args.Count > 0 ? s.Node.Args[^1] : null) == null)
-                            return false;
-                        variable = element is ISyncRef ? new ReferenceVar(element) : new FieldVar(element);
-                        break;
+                        if (LegacyAdapterWrite(s, id))
+                            return true;
+                        s.Problem($"writes into {s.Index.Describe(id)}; the write is left out");
+                        s.OpThrough("", "OnWritten");
+                        return true;
                     }
+                    if (WrittenType(s) != null && Own(s.Node.Args.Count > 0 ? s.Node.Args[^1] : null) == null)
+                        return false;
+                    variable = element is ISyncRef ? new ReferenceVar(element) : new FieldVar(element);
+                    break;
+                }
                 default:
                     variable = StoreVariable(s, target);
                     if (variable == null)

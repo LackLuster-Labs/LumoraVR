@@ -357,18 +357,18 @@ public sealed class NodeInvoker
             case ScriptTypeKind.Float: return Expression.Call(ToFloatMethod, laneAt(lane));
             case ScriptTypeKind.Double: return Expression.Call(ToDoubleMethod, laneAt(lane));
             case ScriptTypeKind.Vector:
+            {
+                // local filled leaf by leaf, nested struct numbers written through their field
+                var value = Expression.Variable(type.ClrType, "value");
+                var steps = new List<Expression> { Expression.Assign(value, Expression.Default(type.ClrType)) };
+                for (int i = 0; i < type.Leaves.Length; i++)
                 {
-                    // local filled leaf by leaf, nested struct numbers written through their field
-                    var value = Expression.Variable(type.ClrType, "value");
-                    var steps = new List<Expression> { Expression.Assign(value, Expression.Default(type.ClrType)) };
-                    for (int i = 0; i < type.Leaves.Length; i++)
-                    {
-                        var leaf = type.Leaves[i];
-                        steps.Add(Expression.Assign(leaf.Read(value), Expression.Call(leaf.FromRawMethod, laneAt(lane + i))));
-                    }
-                    steps.Add(value);
-                    return Expression.Block(type.ClrType, new[] { value }, steps);
+                    var leaf = type.Leaves[i];
+                    steps.Add(Expression.Assign(leaf.Read(value), Expression.Call(leaf.FromRawMethod, laneAt(lane + i))));
                 }
+                steps.Add(value);
+                return Expression.Block(type.ClrType, new[] { value }, steps);
+            }
             case ScriptTypeKind.Coded:
                 return type.Codec!.Decode(arguments ?? throw new InvalidOperationException("a coded value needs its lanes"), lane);
             default:

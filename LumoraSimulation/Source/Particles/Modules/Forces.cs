@@ -33,37 +33,37 @@ public static class ParticleForceHelper
                 velocity += force * (strength * deltaTime);
                 break;
             case ForceBlend.Bend:
-                {
-                    float speed = velocity.Length;
-                    var steered = velocity + force * (strength * deltaTime);
-                    float len = steered.Length;
-                    velocity = len > 1e-6f ? steered * (speed / len) : velocity;
-                    break;
-                }
+            {
+                float speed = velocity.Length;
+                var steered = velocity + force * (strength * deltaTime);
+                float len = steered.Length;
+                velocity = len > 1e-6f ? steered * (speed / len) : velocity;
+                break;
+            }
             case ForceBlend.Steer:
-                {
-                    float speed = velocity.Length;
-                    if (speed < 1e-6f)
-                        break;
-                    float forceLen = force.Length;
-                    if (forceLen < 1e-6f)
-                        break;
-                    float t = System.Math.Clamp(strength * deltaTime, 0f, 1f);
-                    var blended = velocity / speed + (force / forceLen - velocity / speed) * t;
-                    float len = blended.Length;
-                    velocity = len > 1e-6f ? blended * (speed / len) : velocity;
+            {
+                float speed = velocity.Length;
+                if (speed < 1e-6f)
                     break;
-                }
+                float forceLen = force.Length;
+                if (forceLen < 1e-6f)
+                    break;
+                float t = System.Math.Clamp(strength * deltaTime, 0f, 1f);
+                var blended = velocity / speed + (force / forceLen - velocity / speed) * t;
+                float len = blended.Length;
+                velocity = len > 1e-6f ? blended * (speed / len) : velocity;
+                break;
+            }
             case ForceBlend.SetVelocity:
                 velocity = force * strength;
                 break;
             case ForceBlend.SetDirection:
-                {
-                    float forceLen = force.Length;
-                    if (forceLen > 1e-6f)
-                        velocity = force * (velocity.Length / forceLen);
-                    break;
-                }
+            {
+                float forceLen = force.Length;
+                if (forceLen > 1e-6f)
+                    velocity = force * (velocity.Length / forceLen);
+                break;
+            }
         }
     }
 

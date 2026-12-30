@@ -179,46 +179,46 @@ public static class AvatarFallbackMaterial
         switch ((int)m.GetFloat("_LightingMode"))
         {
             case 0:
-                {
-                    // texture ramp: dark end taken as black where a ramp is set, unless the offset lifts the whole ramp
-                    // past its step
-                    float offset = m.GetFloat("_ShadowOffset");
-                    float r = MathF.Max(0f, 1f - strength * (m.GetTexture("_ToonRamp") != null && offset < 0.5f ? 1f : 0f));
-                    var shared = shadow * (r * (1f - r)) + one * r;
-                    dark = ignoreAmbient ? shared : one * r;
-                    ambient = ignoreAmbient ? shared : shadow * (1f - r) + one * r;
-                    band = Band(0.4f - offset, 0.6f - offset);
-                    break;
-                }
+            {
+                // texture ramp: dark end taken as black where a ramp is set, unless the offset lifts the whole ramp
+                // past its step
+                float offset = m.GetFloat("_ShadowOffset");
+                float r = MathF.Max(0f, 1f - strength * (m.GetTexture("_ToonRamp") != null && offset < 0.5f ? 1f : 0f));
+                var shared = shadow * (r * (1f - r)) + one * r;
+                dark = ignoreAmbient ? shared : one * r;
+                ambient = ignoreAmbient ? shared : shadow * (1f - r) + one * r;
+                band = Band(0.4f - offset, 0.6f - offset);
+                break;
+            }
             case 1:
-                {
-                    // multilayer = first shadow colour on the dark side, all three layers where no light reaches
-                    var c1 = m.GetVector("_ShadowColor");
-                    var c2 = m.GetVector("_Shadow2ndColor");
-                    var c3 = m.GetVector("_Shadow3rdColor");
-                    var first = c1.w > 0f ? Linear(c1) : one;
-                    var deep = first;
-                    if (c2.w > 0f)
-                        deep = deep.Lerp(Linear(c2), MathF.Min(c2.w, 1f));
-                    if (c3.w > 0f)
-                        deep = deep.Lerp(Linear(c3), MathF.Min(c3.w, 1f));
-                    dark = ignoreAmbient ? one.Lerp(first, strength) : one * (1f - strength);
-                    ambient = one.Lerp(deep, strength);
-                    float border = m.GetFloat("_ShadowBorder"), blur = m.GetFloat("_ShadowBlur");
-                    band = Band(border - blur * 0.5f, border + blur * 0.5f);
-                    break;
-                }
+            {
+                // multilayer = first shadow colour on the dark side, all three layers where no light reaches
+                var c1 = m.GetVector("_ShadowColor");
+                var c2 = m.GetVector("_Shadow2ndColor");
+                var c3 = m.GetVector("_Shadow3rdColor");
+                var first = c1.w > 0f ? Linear(c1) : one;
+                var deep = first;
+                if (c2.w > 0f)
+                    deep = deep.Lerp(Linear(c2), MathF.Min(c2.w, 1f));
+                if (c3.w > 0f)
+                    deep = deep.Lerp(Linear(c3), MathF.Min(c3.w, 1f));
+                dark = ignoreAmbient ? one.Lerp(first, strength) : one * (1f - strength);
+                ambient = one.Lerp(deep, strength);
+                float border = m.GetFloat("_ShadowBorder"), blur = m.GetFloat("_ShadowBlur");
+                band = Band(border - blur * 0.5f, border + blur * 0.5f);
+                break;
+            }
             case 2:
                 band = Band(1f - m.GetFloat("_LightingGradientEnd"), 1f - m.GetFloat("_LightingGradientStart"));
                 break;
             case 4:
-                {
-                    var shade = Linear(m.GetVector("_1st_ShadeColor"));
-                    dark = ambient = one.Lerp(shade, strength);
-                    float step = m.GetFloat("_BaseColor_Step");
-                    band = Band(step - m.GetFloat("_BaseShade_Feather"), step);
-                    break;
-                }
+            {
+                var shade = Linear(m.GetVector("_1st_ShadeColor"));
+                dark = ambient = one.Lerp(shade, strength);
+                float step = m.GetFloat("_BaseColor_Step");
+                band = Band(step - m.GetFloat("_BaseShade_Feather"), step);
+                break;
+            }
             case 5:
                 // flat = the lights colour, no direction
                 dark = ambient = one;

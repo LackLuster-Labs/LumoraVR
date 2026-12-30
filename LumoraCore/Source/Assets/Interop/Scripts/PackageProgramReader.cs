@@ -197,14 +197,14 @@ public static class PackageProgramReader
                     entry.Children = Until(depth, 0x07);
                     return entry;
                 case 0x08:
-                    {
-                        int count = _reader.ReadInt32(), size = _reader.ReadInt32();
-                        if (count < 0 || size < 0 || (long)count * size > _length)
-                            throw new InvalidDataException("a primitive array runs past the program");
-                        entry.Bytes = _reader.ReadBytes(count * size);
-                        entry.Size = size;
-                        return entry;
-                    }
+                {
+                    int count = _reader.ReadInt32(), size = _reader.ReadInt32();
+                    if (count < 0 || size < 0 || (long)count * size > _length)
+                        throw new InvalidDataException("a primitive array runs past the program");
+                    entry.Bytes = _reader.ReadBytes(count * size);
+                    entry.Size = size;
+                    return entry;
+                }
                 case 0x09:
                 case 0x0A:
                     entry.Reference = _reader.ReadInt32();
@@ -277,12 +277,12 @@ public static class PackageProgramReader
             switch (code)
             {
                 case 0x2F:
-                    {
-                        int id = _reader.ReadInt32();
-                        var name = Text();
-                        _types[id] = name;
-                        return name;
-                    }
+                {
+                    int id = _reader.ReadInt32();
+                    var name = Text();
+                    _types[id] = name;
+                    return name;
+                }
                 case 0x30:
                     return _types.GetValueOrDefault(_reader.ReadInt32());
                 case 0x2E:

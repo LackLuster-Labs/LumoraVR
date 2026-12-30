@@ -155,7 +155,7 @@ public static class VrKeyboardLayout
         {
             var row = BuildRow(side, "Numpad" + (i + 1), SideKeyHeight);
             AddKeyLayout(row, SideGap);
-            foreach (char c in NumpadRows[i])
+            foreach(char c in NumpadRows[i])
                 BuildKey(theme, row, "Num" + c, c.ToString(), c.ToString(), VrKeyRole.Character, width, KeyFill, SideKeyHeight);
         }
         var top = BuildRow(side, "ArrowsTop", SideKeyHeight);

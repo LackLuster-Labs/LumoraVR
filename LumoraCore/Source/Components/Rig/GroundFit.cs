@@ -333,35 +333,35 @@ public class GroundFit : Component, IChainCompanion
         switch (quality)
         {
             case GroundQuality.Fastest:
-                {
-                    var hit = Down(position + prediction, maxStep, up, out bool found);
-                    foot.Grounded = found;
-                    foot.ToNormal = RigMath.FromTo(up, hit.Normal);
-                    foot.Height = HeightFromGround(position, hit.Point, up);
-                    break;
-                }
+            {
+                var hit = Down(position + prediction, maxStep, up, out bool found);
+                foot.Grounded = found;
+                foot.ToNormal = RigMath.FromTo(up, hit.Normal);
+                foot.Height = HeightFromGround(position, hit.Point, up);
+                break;
+            }
             case GroundQuality.Simple:
-                {
-                    var heel = Down(position, maxStep, up, out bool a);
-                    var toe = Down(position + centerOffset + prediction, maxStep, up, out bool b);
-                    var side = Down(position + (Slot.GlobalRotation * new float3(1f, 0f, 0f)) * (FootRadius.Value * 0.5f), maxStep, up, out bool c);
-                    foot.Grounded = a || b || c;
-                    var normal = float3.Cross(toe.Point - heel.Point, side.Point - heel.Point);
-                    normal = normal.LengthSquared > 1e-14f ? normal.Normalized : up;
-                    if (float3.Dot(normal, up) < 0f)
-                        normal = -normal;
-                    ToPlane(foot, position, Toward(up, normal, MaxFootRotationAngle.Value * RigMath.Deg, delta), heel.Point, heel.Point, maxStep, up);
-                    break;
-                }
+            {
+                var heel = Down(position, maxStep, up, out bool a);
+                var toe = Down(position + centerOffset + prediction, maxStep, up, out bool b);
+                var side = Down(position + (Slot.GlobalRotation * new float3(1f, 0f, 0f)) * (FootRadius.Value * 0.5f), maxStep, up, out bool c);
+                foot.Grounded = a || b || c;
+                var normal = float3.Cross(toe.Point - heel.Point, side.Point - heel.Point);
+                normal = normal.LengthSquared > 1e-14f ? normal.Normalized : up;
+                if (float3.Dot(normal, up) < 0f)
+                    normal = -normal;
+                ToPlane(foot, position, Toward(up, normal, MaxFootRotationAngle.Value * RigMath.Deg, delta), heel.Point, heel.Point, maxStep, up);
+                break;
+            }
             default:
-                {
-                    // the swept probe is a ray down the middle of the sweep, there is no sweep with a skip list -xlinka
-                    var heel = Down(position, maxStep, up, out bool a);
-                    var ahead = Down(position + centerOffset + prediction, maxStep, up, out bool b);
-                    foot.Grounded = a || b;
-                    ToPlane(foot, position, ahead.Normal, ahead.Point, heel.Point, maxStep, up);
-                    break;
-                }
+            {
+                // the swept probe is a ray down the middle of the sweep, there is no sweep with a skip list -xlinka
+                var heel = Down(position, maxStep, up, out bool a);
+                var ahead = Down(position + centerOffset + prediction, maxStep, up, out bool b);
+                foot.Grounded = a || b;
+                ToPlane(foot, position, ahead.Normal, ahead.Point, heel.Point, maxStep, up);
+                break;
+            }
         }
         float wanted = MathF.Max(-maxStep, MathF.Min(maxStep, foot.Height));
         if (!_rootGrounded)

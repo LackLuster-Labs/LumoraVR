@@ -212,7 +212,7 @@ public partial class SessionConnectionManager : IDisposable
         {
             LumoraLogger.Warn($"[lnl] Connection closed: {c.FailReason}");
             taskCompletionSource.TrySetResult(false);
-
+            
             if (HostConnection == c)
             {
                 OnHostDisconnected?.Invoke();

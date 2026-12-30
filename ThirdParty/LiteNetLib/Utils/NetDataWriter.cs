@@ -52,7 +52,7 @@ namespace LiteNetLib.Utils
                 netDataWriter.Put(bytes);
                 return netDataWriter;
             }
-            return new NetDataWriter(true, 0) { _data = bytes, _position = bytes.Length };
+            return new NetDataWriter(true, 0) {_data = bytes, _position = bytes.Length};
         }
 
         // Copies the selected range into a new buffer.
@@ -258,7 +258,7 @@ namespace LiteNetLib.Utils
 
         public void PutArray(Array arr, int sz)
         {
-            ushort length = arr == null ? (ushort)0 : (ushort)arr.Length;
+            ushort length = arr == null ? (ushort) 0 : (ushort)arr.Length;
             sz *= length;
             if (_autoResize)
                 ResizeIfNeed(_position + sz + 2);

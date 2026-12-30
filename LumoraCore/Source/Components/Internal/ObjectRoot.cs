@@ -18,8 +18,8 @@ public class ObjectRoot : Component
     {
         base.OnInit();
 
-        ObjectName.Value = string.Empty;
-        Grabbable.Value = true;
+        ObjectName.Value  = string.Empty;
+        Grabbable.Value   = true;
         Duplicatable.Value = true;
         Destroyable.Value = true;
     }

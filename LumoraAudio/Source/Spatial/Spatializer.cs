@@ -68,29 +68,29 @@ internal static class Spatializer
                 return min / distance;
 
             case AudioRolloffCurve.LogarithmicFadeOff:
-                {
-                    float gain = min / distance;
-                    if (float.IsPositiveInfinity(max))
-                        return gain;
-                    if (distance >= max)
-                        return 0f;
-                    float span = MathF.Max(max - min, 1e-4f);
-                    // 0.5 unit floor keeps tight shapes from snapping off
-                    // but it must never push the fade start inside MinDistance or the curve steps down at full volume
-                    float fade = MathF.Min(MathF.Max(0.1f * span, 0.5f), span);
-                    float fadeStart = max - fade;
-                    if (distance > fadeStart)
-                        gain *= MathF.Max(0f, (max - distance) / fade);
+            {
+                float gain = min / distance;
+                if (float.IsPositiveInfinity(max))
                     return gain;
-                }
+                if (distance >= max)
+                    return 0f;
+                float span = MathF.Max(max - min, 1e-4f);
+                // 0.5 unit floor keeps tight shapes from snapping off
+                // but it must never push the fade start inside MinDistance or the curve steps down at full volume
+                float fade = MathF.Min(MathF.Max(0.1f * span, 0.5f), span);
+                float fadeStart = max - fade;
+                if (distance > fadeStart)
+                    gain *= MathF.Max(0f, (max - distance) / fade);
+                return gain;
+            }
 
             default:
-                {
-                    if (distance >= max)
-                        return 0f;
-                    float span = MathF.Max(max - min, 1e-4f);
-                    return LuminaMath.Clamp(1f - (distance - min) / span, 0f, 1f);
-                }
+            {
+                if (distance >= max)
+                    return 0f;
+                float span = MathF.Max(max - min, 1e-4f);
+                return LuminaMath.Clamp(1f - (distance - min) / span, 0f, 1f);
+            }
         }
     }
 

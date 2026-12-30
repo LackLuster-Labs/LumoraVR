@@ -119,12 +119,12 @@ public static class DirectionScaleMath
             case DirectionScale.Scaled:
                 return trs.MultiplyVector(direction);
             case DirectionScale.KeepLength:
-                {
-                    float magnitude = direction.Length;
-                    var rotated = trs.MultiplyVector(direction);
-                    float len = rotated.Length;
-                    return len > 1e-6f ? rotated * (magnitude / len) : rotated;
-                }
+            {
+                float magnitude = direction.Length;
+                var rotated = trs.MultiplyVector(direction);
+                float len = rotated.Length;
+                return len > 1e-6f ? rotated * (magnitude / len) : rotated;
+            }
             case DirectionScale.Unit:
                 return trs.MultiplyVector(direction).Normalized;
             case DirectionScale.SystemAxes:

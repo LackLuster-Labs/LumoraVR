@@ -149,103 +149,103 @@ internal static class UnityWorldMaterials
         switch (look.Value)
         {
             case Look.Foliage:
+            {
+                // opaque trunks share the shader, only real cutouts get the two sided cut
+                if (!UnityMaterialBuilder.IsCutout(mat, family, shader))
+                    break;
+                var leaf = slot.AttachComponent<LitFoliageMaterial>();
+                leaf.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, 1f);
+                leaf.BaseTexture.Target = Texture(main)!;
+                if (main is { } a)
                 {
-                    // opaque trunks share the shader, only real cutouts get the two sided cut
-                    if (!UnityMaterialBuilder.IsCutout(mat, family, shader))
-                        break;
-                    var leaf = slot.AttachComponent<LitFoliageMaterial>();
-                    leaf.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, 1f);
-                    leaf.BaseTexture.Target = Texture(main)!;
-                    if (main is { } a)
-                    {
-                        leaf.Tiling.Value = a.Scale;
-                        leaf.TilingOffset.Value = a.Offset;
-                    }
-                    leaf.NormalTexture.Target = Texture(mat.Texture("_BumpMap", "_NormalMap"))!;
-                    leaf.NormalStrength.Value = mat.FirstFloat("_BumpScale", "_NormalScale") ?? 1f;
-                    leaf.Smoothness.Value = System.Math.Clamp(mat.Float("_Glossiness", 0.1f), 0f, 1f);
-                    leaf.AlphaCutoff.Value = mat.Float("_Cutoff", 0.5f);
-                    leaf.FlipBackNormals.Value = mat.Float("_BackfaceNormals", 0f) != 0f;
-                    return leaf;
+                    leaf.Tiling.Value = a.Scale;
+                    leaf.TilingOffset.Value = a.Offset;
                 }
+                leaf.NormalTexture.Target = Texture(mat.Texture("_BumpMap", "_NormalMap"))!;
+                leaf.NormalStrength.Value = mat.FirstFloat("_BumpScale", "_NormalScale") ?? 1f;
+                leaf.Smoothness.Value = System.Math.Clamp(mat.Float("_Glossiness", 0.1f), 0f, 1f);
+                leaf.AlphaCutoff.Value = mat.Float("_Cutoff", 0.5f);
+                leaf.FlipBackNormals.Value = mat.Float("_BackfaceNormals", 0f) != 0f;
+                return leaf;
+            }
             case Look.TopCover:
-                {
-                    var cover = slot.AttachComponent<LitTopCoverMaterial>();
-                    var objectColor = mat.FirstColor("_ObjectColor", "_Color") ?? new color(1f, 1f, 1f, 1f);
-                    cover.BaseColor.Value = new colorHDR(objectColor.r, objectColor.g, objectColor.b, 1f);
-                    cover.BaseTexture.Target = Texture(mat.Texture("_Objectalbedo", "_MainTex"))!;
-                    cover.NormalTexture.Target = Texture(mat.Texture("_Objectnormals", "_BumpMap"))!;
-                    // called roughness but its fucking smoothness, the shader multiplies its gloss by it
-                    cover.Smoothness.Value = System.Math.Clamp(mat.Float("_Roughness", 0.25f), 0f, 1f);
-                    cover.CoverTexture.Target = Texture(mat.Texture("_CoverageAlbedo"))!;
-                    cover.CoverNormalTexture.Target = Texture(mat.Texture("_CoverageNormals"))!;
-                    cover.CoverTiling.Value = mat.Float("_CoverageTiling", 8f);
-                    cover.CoverAmount.Value = System.Math.Clamp(mat.Float("_CoverageAmount", 1f), 0f, 1f);
-                    cover.GrainTexture.Target = Texture(mat.Texture("_Globalalbedo"))!;
-                    cover.GrainTiling.Value = mat.Float("_Globaltiling", 0.2f);
-                    return cover;
-                }
+            {
+                var cover = slot.AttachComponent<LitTopCoverMaterial>();
+                var objectColor = mat.FirstColor("_ObjectColor", "_Color") ?? new color(1f, 1f, 1f, 1f);
+                cover.BaseColor.Value = new colorHDR(objectColor.r, objectColor.g, objectColor.b, 1f);
+                cover.BaseTexture.Target = Texture(mat.Texture("_Objectalbedo", "_MainTex"))!;
+                cover.NormalTexture.Target = Texture(mat.Texture("_Objectnormals", "_BumpMap"))!;
+                // called roughness but its fucking smoothness, the shader multiplies its gloss by it
+                cover.Smoothness.Value = System.Math.Clamp(mat.Float("_Roughness", 0.25f), 0f, 1f);
+                cover.CoverTexture.Target = Texture(mat.Texture("_CoverageAlbedo"))!;
+                cover.CoverNormalTexture.Target = Texture(mat.Texture("_CoverageNormals"))!;
+                cover.CoverTiling.Value = mat.Float("_CoverageTiling", 8f);
+                cover.CoverAmount.Value = System.Math.Clamp(mat.Float("_CoverageAmount", 1f), 0f, 1f);
+                cover.GrainTexture.Target = Texture(mat.Texture("_Globalalbedo"))!;
+                cover.GrainTiling.Value = mat.Float("_Globaltiling", 0.2f);
+                return cover;
+            }
             case Look.Triplanar:
-                {
-                    var tri = slot.AttachComponent<LitTriplanarSurfaceMaterial>();
-                    tri.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, 1f);
-                    tri.BaseTexture.Target = Texture(main)!;
-                    // tiles per metre, per axis in the project, one scale here
-                    float tiles = mat.Float("_tiles0x", 0f);
-                    var scale = main?.Scale ?? float2.One;
-                    if (tiles > 0f)
-                        scale = new float2(tiles * scale.x, tiles * scale.y);
-                    tri.Tiling.Value = scale;
-                    tri.NormalTexture.Target = Texture(mat.Texture("_BumpMap", "_NormalMap"))!;
-                    tri.NormalStrength.Value = mat.FirstFloat("_BumpScale", "_NormalScale") ?? 1f;
-                    tri.OcclusionTexture.Target = Texture(mat.Texture("_OcclusionMap"))!;
-                    tri.MetallicTexture.Target = Texture(mat.Texture("_MetallicGlossMap"))!;
-                    tri.Metallic.Value = System.Math.Clamp(mat.Float("_Metallic", 0f), 0f, 1f);
-                    tri.Smoothness.Value = System.Math.Clamp(mat.Float("_Glossiness", 0.5f), 0f, 1f);
-                    return tri;
-                }
+            {
+                var tri = slot.AttachComponent<LitTriplanarSurfaceMaterial>();
+                tri.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, 1f);
+                tri.BaseTexture.Target = Texture(main)!;
+                // tiles per metre, per axis in the project, one scale here
+                float tiles = mat.Float("_tiles0x", 0f);
+                var scale = main?.Scale ?? float2.One;
+                if (tiles > 0f)
+                    scale = new float2(tiles * scale.x, tiles * scale.y);
+                tri.Tiling.Value = scale;
+                tri.NormalTexture.Target = Texture(mat.Texture("_BumpMap", "_NormalMap"))!;
+                tri.NormalStrength.Value = mat.FirstFloat("_BumpScale", "_NormalScale") ?? 1f;
+                tri.OcclusionTexture.Target = Texture(mat.Texture("_OcclusionMap"))!;
+                tri.MetallicTexture.Target = Texture(mat.Texture("_MetallicGlossMap"))!;
+                tri.Metallic.Value = System.Math.Clamp(mat.Float("_Metallic", 0f), 0f, 1f);
+                tri.Smoothness.Value = System.Math.Clamp(mat.Float("_Glossiness", 0.5f), 0f, 1f);
+                return tri;
+            }
             case Look.Water:
-                {
-                    var water = slot.AttachComponent<LitMaterial>();
-                    var deep = mat.FirstColor("_FogTint", "_BaseColor", "_Color") ?? new color(0.1f, 0.3f, 0.4f, 1f);
-                    water.BaseColor.Value = new colorHDR(deep.r, deep.g, deep.b, 0.85f);
-                    water.Metallic.Value = 0f;
-                    water.Smoothness.Value = 0.92f;
-                    water.NormalTexture.Target = Texture(mat.Texture("_NormalMap0", "_NormalMap", "_WaveNormalMap"))!;
-                    water.NormalStrength.Value = 0.35f;
-                    var waveScale = mat.Texture("_NormalMap0", "_NormalMap", "_WaveNormalMap")?.Scale ?? float2.One;
-                    water.Tiling.Value = new float2(waveScale.x * 8f, waveScale.y * 8f);
-                    water.BlendMode.Value = BlendMode.Alpha;
-                    water.Culling.Value = Culling.None;
-                    return water;
-                }
+            {
+                var water = slot.AttachComponent<LitMaterial>();
+                var deep = mat.FirstColor("_FogTint", "_BaseColor", "_Color") ?? new color(0.1f, 0.3f, 0.4f, 1f);
+                water.BaseColor.Value = new colorHDR(deep.r, deep.g, deep.b, 0.85f);
+                water.Metallic.Value = 0f;
+                water.Smoothness.Value = 0.92f;
+                water.NormalTexture.Target = Texture(mat.Texture("_NormalMap0", "_NormalMap", "_WaveNormalMap"))!;
+                water.NormalStrength.Value = 0.35f;
+                var waveScale = mat.Texture("_NormalMap0", "_NormalMap", "_WaveNormalMap")?.Scale ?? float2.One;
+                water.Tiling.Value = new float2(waveScale.x * 8f, waveScale.y * 8f);
+                water.BlendMode.Value = BlendMode.Alpha;
+                water.Culling.Value = Culling.None;
+                return water;
+            }
             case Look.Glass:
-                {
-                    var glass = slot.AttachComponent<LitMaterial>();
-                    glass.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.18f);
-                    glass.Smoothness.Value = 0.95f;
-                    glass.BlendMode.Value = BlendMode.Transparent;
-                    return glass;
-                }
+            {
+                var glass = slot.AttachComponent<LitMaterial>();
+                glass.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.18f);
+                glass.Smoothness.Value = 0.95f;
+                glass.BlendMode.Value = BlendMode.Transparent;
+                return glass;
+            }
             case Look.Hidden:
             case Look.HiddenUnlessOwn:
-                {
-                    // drawn by a script or screen effect that's gone, a clear surface is the honest stand-in
-                    var clear = slot.AttachComponent<UnlitMaterial>();
-                    clear.BaseColor.Value = new colorHDR(1f, 1f, 1f, 0f);
-                    clear.BlendMode.Value = BlendMode.Alpha;
-                    return clear;
-                }
+            {
+                // drawn by a script or screen effect that's gone, a clear surface is the honest stand-in
+                var clear = slot.AttachComponent<UnlitMaterial>();
+                clear.BaseColor.Value = new colorHDR(1f, 1f, 1f, 0f);
+                clear.BlendMode.Value = BlendMode.Alpha;
+                return clear;
+            }
             case Look.Unlit:
             case Look.UnlitBlend:
-                {
-                    var unlit = slot.AttachComponent<UnlitMaterial>();
-                    float alpha = look == Look.UnlitBlend ? System.Math.Clamp(tint.a, 0.05f, 0.5f) : tint.a;
-                    unlit.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, alpha);
-                    unlit.BaseTexture.Target = Texture(main)!;
-                    unlit.BlendMode.Value = look == Look.UnlitBlend ? BlendMode.Alpha : BlendMode.Opaque;
-                    return unlit;
-                }
+            {
+                var unlit = slot.AttachComponent<UnlitMaterial>();
+                float alpha = look == Look.UnlitBlend ? System.Math.Clamp(tint.a, 0.05f, 0.5f) : tint.a;
+                unlit.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, alpha);
+                unlit.BaseTexture.Target = Texture(main)!;
+                unlit.BlendMode.Value = look == Look.UnlitBlend ? BlendMode.Alpha : BlendMode.Opaque;
+                return unlit;
+            }
         }
         slot.Destroy();
         return UnityMaterialBuilder.Build(holder, mat, family, textures, cubemaps, shader);

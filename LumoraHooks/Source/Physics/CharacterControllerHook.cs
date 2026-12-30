@@ -1052,32 +1052,32 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
             switch (collider)
             {
                 case CapsuleCollider capCollider when shape.Shape is CapsuleShape3D capsule:
-                    {
-                        float full = Mathf.Max(capCollider.Height.Value, 0.01f);
-                        float height = full * share;
-                        float radius = Mathf.Min(Mathf.Max(capCollider.Radius.Value, 0.001f), height * 0.5f);
-                        capsule.Radius = radius * scale;
-                        capsule.Height = height * scale;
+                {
+                    float full = Mathf.Max(capCollider.Height.Value, 0.01f);
+                    float height = full * share;
+                    float radius = Mathf.Min(Mathf.Max(capCollider.Radius.Value, 0.001f), height * 0.5f);
+                    capsule.Radius = radius * scale;
+                    capsule.Height = height * scale;
 
-                        // CapsuleShape3D is CENTRE-anchored of course, shrinking lifts the bottom so gravity sinks the
-                        // user root under the ground -xlinka
-                        float centerDrop = (full - height) * 0.5f;
-                        shape.Position = new Vector3(offset.x, offset.y - centerDrop, offset.z) * scale;
-                        break;
-                    }
+                    // CapsuleShape3D is CENTRE-anchored of course, shrinking lifts the bottom so gravity sinks the
+                    // user root under the ground -xlinka
+                    float centerDrop = (full - height) * 0.5f;
+                    shape.Position = new Vector3(offset.x, offset.y - centerDrop, offset.z) * scale;
+                    break;
+                }
                 case BoxCollider box when shape.Shape is BoxShape3D boxShape:
-                    {
-                        float3 size = box.Size.Value * scale;
-                        boxShape.Size = new Vector3(size.x, size.y, size.z);
-                        shape.Position = new Vector3(offset.x, offset.y, offset.z) * scale;
-                        break;
-                    }
+                {
+                    float3 size = box.Size.Value * scale;
+                    boxShape.Size = new Vector3(size.x, size.y, size.z);
+                    shape.Position = new Vector3(offset.x, offset.y, offset.z) * scale;
+                    break;
+                }
                 case SphereCollider sphere when shape.Shape is SphereShape3D sphereShape:
-                    {
-                        sphereShape.Radius = sphere.Radius.Value * scale;
-                        shape.Position = new Vector3(offset.x, offset.y, offset.z) * scale;
-                        break;
-                    }
+                {
+                    sphereShape.Radius = sphere.Radius.Value * scale;
+                    shape.Position = new Vector3(offset.x, offset.y, offset.z) * scale;
+                    break;
+                }
             }
         }
     }

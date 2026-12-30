@@ -34,18 +34,18 @@ public static class PlaybackLoop
         switch (mode)
         {
             case PlaybackLoopMode.Loop:
-                {
-                    float t = time % length;
-                    return t < 0f ? t + length : t;
-                }
+            {
+                float t = time % length;
+                return t < 0f ? t + length : t;
+            }
             case PlaybackLoopMode.PingPong:
-                {
-                    float period = length * 2f;
-                    float t = time % period;
-                    if (t < 0f)
-                        t += period;
-                    return t <= length ? t : period - t;
-                }
+            {
+                float period = length * 2f;
+                float t = time % period;
+                if (t < 0f)
+                    t += period;
+                return t <= length ? t : period - t;
+            }
             default:
                 return time < 0f ? 0f : (time > length ? length : time);
         }

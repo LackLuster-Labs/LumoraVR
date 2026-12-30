@@ -40,11 +40,11 @@ internal sealed class GripSurface
                 case Kind.Sphere:
                     return at.Length - Size.x;
                 case Kind.Capsule:
-                    {
-                        float half = MathF.Max(Size.y - Size.x, 0f);
-                        at.y -= System.Math.Clamp(at.y, -half, half);
-                        return at.Length - Size.x;
-                    }
+                {
+                    float half = MathF.Max(Size.y - Size.x, 0f);
+                    at.y -= System.Math.Clamp(at.y, -half, half);
+                    return at.Length - Size.x;
+                }
                 case Kind.Cylinder:
                     return Outside(MathF.Sqrt(at.x * at.x + at.z * at.z) - Size.x, MathF.Abs(at.y) - Size.y, float.MinValue);
                 default:
@@ -133,27 +133,27 @@ internal sealed class GripSurface
                 _solids.Add(new Solid(Kind.Cylinder, at, turn, new float3(cylinder.Radius.Value * round, cylinder.Height.Value * 0.5f * scale.y, 0f)));
                 break;
             case ConeCollider cone:
+            {
+                float half = cone.Height.Value * 0.5f;
+                var tip = slot.LocalPointToGlobal(cone.Offset.Value + new float3(0f, half, 0f));
+                var foot = slot.LocalPointToGlobal(cone.Offset.Value - new float3(0f, half, 0f));
+                const int sides = 24;
+                for (int i = 0; i < sides; i++)
                 {
-                    float half = cone.Height.Value * 0.5f;
-                    var tip = slot.LocalPointToGlobal(cone.Offset.Value + new float3(0f, half, 0f));
-                    var foot = slot.LocalPointToGlobal(cone.Offset.Value - new float3(0f, half, 0f));
-                    const int sides = 24;
-                    for (int i = 0; i < sides; i++)
-                    {
-                        var a = Rim(i);
-                        var b = Rim(i + 1);
-                        Take(tip, a, b, centre, radius);
-                        Take(foot, b, a, centre, radius);
-                    }
-
-                    float3 Rim(int i)
-                    {
-                        float angle = i * 2f * MathF.PI / sides;
-                        return slot.LocalPointToGlobal(cone.Offset.Value
-                            + new float3(MathF.Cos(angle) * cone.Radius.Value, -half, MathF.Sin(angle) * cone.Radius.Value));
-                    }
-                    break;
+                    var a = Rim(i);
+                    var b = Rim(i + 1);
+                    Take(tip, a, b, centre, radius);
+                    Take(foot, b, a, centre, radius);
                 }
+
+                float3 Rim(int i)
+                {
+                    float angle = i * 2f * MathF.PI / sides;
+                    return slot.LocalPointToGlobal(cone.Offset.Value
+                        + new float3(MathF.Cos(angle) * cone.Radius.Value, -half, MathF.Sin(angle) * cone.Radius.Value));
+                }
+                break;
+            }
             case TriangleCollider triangle:
                 Take(slot.LocalPointToGlobal(triangle.A.Value), slot.LocalPointToGlobal(triangle.B.Value), slot.LocalPointToGlobal(triangle.C.Value), centre, radius);
                 break;
@@ -161,16 +161,16 @@ internal sealed class GripSurface
                 Take(ConvexHullPointSource.GetMesh(mesh.Mesh.Target), slot, centre, radius);
                 break;
             case ConvexHullCollider hull:
-                {
-                    var points = new List<float3>();
-                    var faces = new List<int>();
-                    ConvexHullSolver.Solve(hull.GetHullPoints(), 0f, points, faces);
-                    var offset = hull.Offset.Value;
-                    for (int i = 0; i + 2 < faces.Count; i += 3)
-                        Take(slot.LocalPointToGlobal(points[faces[i]] + offset), slot.LocalPointToGlobal(points[faces[i + 1]] + offset),
-                            slot.LocalPointToGlobal(points[faces[i + 2]] + offset), centre, radius);
-                    break;
-                }
+            {
+                var points = new List<float3>();
+                var faces = new List<int>();
+                ConvexHullSolver.Solve(hull.GetHullPoints(), 0f, points, faces);
+                var offset = hull.Offset.Value;
+                for (int i = 0; i + 2 < faces.Count; i += 3)
+                    Take(slot.LocalPointToGlobal(points[faces[i]] + offset), slot.LocalPointToGlobal(points[faces[i + 1]] + offset),
+                        slot.LocalPointToGlobal(points[faces[i + 2]] + offset), centre, radius);
+                break;
+            }
         }
     }
 

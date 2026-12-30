@@ -373,47 +373,47 @@ public sealed class StrokeGeometry
         switch (_tip)
         {
             case BrushTip.Ribbon:
-                {
-                    ring.RingVertex = mesh.VertexCount;
-                    float half = RibbonWidth(r) * 0.5f;
-                    int v = AddVertices(mesh, 2);
-                    float v0 = ring.Arc / MathF.Max(ring.Width, 1e-4f);
-                    SetVertex(mesh, v, ring.Position - ring.Side * half, ring.Normal, new float2(0f, v0));
-                    SetVertex(mesh, v + 1, ring.Position + ring.Side * half, ring.Normal, new float2(1f, v0));
-                    if (r > 0)
-                        Quad(_main, _rings[r - 1].RingVertex, v, 1);
-                    break;
-                }
+            {
+                ring.RingVertex = mesh.VertexCount;
+                float half = RibbonWidth(r) * 0.5f;
+                int v = AddVertices(mesh, 2);
+                float v0 = ring.Arc / MathF.Max(ring.Width, 1e-4f);
+                SetVertex(mesh, v, ring.Position - ring.Side * half, ring.Normal, new float2(0f, v0));
+                SetVertex(mesh, v + 1, ring.Position + ring.Side * half, ring.Normal, new float2(1f, v0));
+                if (r > 0)
+                    Quad(_main, _rings[r - 1].RingVertex, v, 1);
+                break;
+            }
             case BrushTip.Neon:
+            {
+                float core = ring.Width * NeonCore;
+                float halo = ring.Width * NeonHalo;
+                if (r == 0)
                 {
-                    float core = ring.Width * NeonCore;
-                    float halo = ring.Width * NeonHalo;
-                    if (r == 0)
-                    {
-                        StartCap(mesh, _main, ring, core, Sides(_tip));
-                        ring.RingVertex = EmitProfile(mesh, ring, core, Sides(_tip));
-                        StartCap(mesh, _glow!, ring, halo, GlowSides);
-                        ring.GlowVertex = EmitProfile(mesh, ring, halo, GlowSides);
-                    }
-                    else
-                    {
-                        ring.RingVertex = EmitProfile(mesh, ring, core, Sides(_tip));
-                        ring.GlowVertex = EmitProfile(mesh, ring, halo, GlowSides);
-                        Quad(_main, _rings[r - 1].RingVertex, ring.RingVertex, Sides(_tip));
-                        Quad(_glow!, _rings[r - 1].GlowVertex, ring.GlowVertex, GlowSides);
-                    }
-                    break;
+                    StartCap(mesh, _main, ring, core, Sides(_tip));
+                    ring.RingVertex = EmitProfile(mesh, ring, core, Sides(_tip));
+                    StartCap(mesh, _glow!, ring, halo, GlowSides);
+                    ring.GlowVertex = EmitProfile(mesh, ring, halo, GlowSides);
                 }
+                else
+                {
+                    ring.RingVertex = EmitProfile(mesh, ring, core, Sides(_tip));
+                    ring.GlowVertex = EmitProfile(mesh, ring, halo, GlowSides);
+                    Quad(_main, _rings[r - 1].RingVertex, ring.RingVertex, Sides(_tip));
+                    Quad(_glow!, _rings[r - 1].GlowVertex, ring.GlowVertex, GlowSides);
+                }
+                break;
+            }
             default:
-                {
-                    float radius = ring.Width * 0.5f;
-                    if (r == 0)
-                        StartCap(mesh, _main, ring, radius, Sides(_tip));
-                    ring.RingVertex = EmitProfile(mesh, ring, radius, Sides(_tip));
-                    if (r > 0)
-                        Quad(_main, _rings[r - 1].RingVertex, ring.RingVertex, Sides(_tip));
-                    break;
-                }
+            {
+                float radius = ring.Width * 0.5f;
+                if (r == 0)
+                    StartCap(mesh, _main, ring, radius, Sides(_tip));
+                ring.RingVertex = EmitProfile(mesh, ring, radius, Sides(_tip));
+                if (r > 0)
+                    Quad(_main, _rings[r - 1].RingVertex, ring.RingVertex, Sides(_tip));
+                break;
+            }
         }
         _rings[r] = ring;
     }

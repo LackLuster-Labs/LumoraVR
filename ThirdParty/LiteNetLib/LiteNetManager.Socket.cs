@@ -36,7 +36,7 @@ namespace LiteNetLib
         internal bool NotConnected;
 
         // Microseconds. Longer polling can improve throughput but delays Stop(Socket.Close).
-        public int ReceivePollingTime = 50000;
+        public int ReceivePollingTime = 50000; 
 
         public short Ttl
         {
@@ -187,7 +187,7 @@ namespace LiteNetLib
                 int addrSize = address.Length;
                 packet.Size = NativeSocket.RecvFrom(s, packet.RawData, NetConstants.MaxPacketSize, address, ref addrSize);
                 if (packet.Size == 0)
-                    return true;
+                    return true; 
 
                 if (packet.Size == -1)
                 {

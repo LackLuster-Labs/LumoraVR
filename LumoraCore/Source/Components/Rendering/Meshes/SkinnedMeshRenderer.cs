@@ -772,9 +772,9 @@ public partial class SkinnedMeshRenderer : ImplementableComponent, ICustomMember
     public override void OnInit()
     {
         base.OnInit();
-        ShadowCastMode.Value = Components.ShadowCastMode.On;
+        ShadowCastMode.Value    = Components.ShadowCastMode.On;
         UpdateWhenOffscreen.Value = true;
-        Quality.Value = SkinQuality.FourBones;
+        Quality.Value           = SkinQuality.FourBones;
     }
 
     public override void OnUpdate(float delta)

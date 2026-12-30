@@ -51,19 +51,19 @@ public class LightGizmo : ComponentGizmo
                 break;
 
             case LightType.Spot:
+            {
+                float wide = MathF.Tan(HalfAngle(light.SpotAngle.Value));
+                var turn = Turn(light);
+                if (light.CookieShape.Value == LightCookieShape.Rectangle)
                 {
-                    float wide = MathF.Tan(HalfAngle(light.SpotAngle.Value));
-                    var turn = Turn(light);
-                    if (light.CookieShape.Value == LightCookieShape.Rectangle)
-                    {
-                        var frame = light.CookieFrame;
-                        float tall = 2f * MathF.Atan(wide * frame.y) / DegreesToRadians;
-                        wire.Frustum(float3.Zero, turn * float3.Backward, turn * float3.Up, turn * float3.Right, tall, frame.x / frame.y, 0f, range);
-                        break;
-                    }
-                    wire.Cone(float3.Zero, turn * float3.Backward, range * wide, range, segments: 32, ribs: 4);
+                    var frame = light.CookieFrame;
+                    float tall = 2f * MathF.Atan(wide * frame.y) / DegreesToRadians;
+                    wire.Frustum(float3.Zero, turn * float3.Backward, turn * float3.Up, turn * float3.Right, tall, frame.x / frame.y, 0f, range);
                     break;
                 }
+                wire.Cone(float3.Zero, turn * float3.Backward, range * wide, range, segments: 32, ribs: 4);
+                break;
+            }
 
             default:
                 // directional light has no reach just a direction. fixed length cos its a pointer, scaling it would
@@ -103,24 +103,24 @@ public class LightGizmo : ComponentGizmo
                 break;
 
             case LightType.Spot:
-                {
-                    var turn = Turn(light);
-                    _range!.LocalAxis.Value = turn * float3.Backward;
-                    _range.DistancePerUnit.Value = 1f;
-                    PlaceHandle(_range, turn * (float3.Backward * range));
+            {
+                var turn = Turn(light);
+                _range!.LocalAxis.Value = turn * float3.Backward;
+                _range.DistancePerUnit.Value = 1f;
+                PlaceHandle(_range, turn * (float3.Backward * range));
 
-                    float radians = HalfAngle(light.SpotAngle.Value);
-                    float radius = range * MathF.Tan(radians);
+                float radians = HalfAngle(light.SpotAngle.Value);
+                float radius = range * MathF.Tan(radians);
 
-                    // d(radius)/d(degrees) at the current angle. recomputed every layout cos the tangents slope is
-                    // nowhere near constant across the range
-                    float cos = MathF.Cos(radians);
-                    float perDegree = range * 0.5f * DegreesToRadians / MathF.Max(cos * cos, 1e-4f);
-                    _spotAngle!.LocalAxis.Value = turn * float3.Right;
-                    _spotAngle.DistancePerUnit.Value = perDegree;
-                    PlaceHandle(_spotAngle, turn * (new float3(radius, 0f, 0f) + float3.Backward * range));
-                    break;
-                }
+                // d(radius)/d(degrees) at the current angle. recomputed every layout cos the tangents slope is
+                // nowhere near constant across the range
+                float cos = MathF.Cos(radians);
+                float perDegree = range * 0.5f * DegreesToRadians / MathF.Max(cos * cos, 1e-4f);
+                _spotAngle!.LocalAxis.Value = turn * float3.Right;
+                _spotAngle.DistancePerUnit.Value = perDegree;
+                PlaceHandle(_spotAngle, turn * (new float3(radius, 0f, 0f) + float3.Backward * range));
+                break;
+            }
 
             default:
                 HideHandle(_range);

@@ -361,109 +361,109 @@ internal sealed class WasmExecutor
                             pc = ins.B;
                         break;
                     case WasmIrOp.BrTable:
-                        {
-                            uint index = (uint)s[fp + ins.A];
-                            if (index > (uint)ins.C)
-                                index = (uint)ins.C;
-                            pc = function.BranchTable[ins.B + (int)index];
-                            break;
-                        }
+                    {
+                        uint index = (uint)s[fp + ins.A];
+                        if (index > (uint)ins.C)
+                            index = (uint)ins.C;
+                        pc = function.BranchTable[ins.B + (int)index];
+                        break;
+                    }
                     case WasmIrOp.Return:
-                        {
-                            if (_depth == baseDepth)
-                                return;
-                            ref var frame = ref _frames[--_depth];
-                            function = frame.Function;
-                            instance = frame.Instance;
-                            pc = frame.Pc;
-                            fp = frame.Fp;
-                            frame.Function = null!;
-                            frame.Instance = null!;
-                            code = function.Code;
-                            memory = instance.MemoryBytes;
-                            _top = fp + function.FrameSize;
-                            break;
-                        }
+                    {
+                        if (_depth == baseDepth)
+                            return;
+                        ref var frame = ref _frames[--_depth];
+                        function = frame.Function;
+                        instance = frame.Instance;
+                        pc = frame.Pc;
+                        fp = frame.Fp;
+                        frame.Function = null!;
+                        frame.Instance = null!;
+                        code = function.Code;
+                        memory = instance.MemoryBytes;
+                        _top = fp + function.FrameSize;
+                        break;
+                    }
                     case WasmIrOp.Call:
+                    {
+                        var callee = instance.DefinedFunctions[ins.A].Compiled;
+                        int calleeFp = fp + ins.B;
+                        PushFrame(function, instance, pc, fp, maxDepth);
+                        if (calleeFp + callee.FrameSize > s.Length)
+                            throw new WasmTrapException(WasmTrapCode.CallStackExhausted);
+                        Array.Clear(s, calleeFp + callee.ParamCount, callee.LocalCount - callee.ParamCount);
+                        function = callee;
+                        code = callee.Code;
+                        pc = 0;
+                        fp = calleeFp;
+                        _top = fp + function.FrameSize;
+                        break;
+                    }
+                    case WasmIrOp.CallImport:
+                    case WasmIrOp.CallIndirect:
+                    {
+                        WasmFunction target;
+                        int argumentBase;
+                        if (ins.Op == WasmIrOp.CallImport)
                         {
-                            var callee = instance.DefinedFunctions[ins.A].Compiled;
-                            int calleeFp = fp + ins.B;
+                            target = instance.Functions[ins.A];
+                            argumentBase = ins.B;
+                        }
+                        else
+                        {
+                            var table = instance.Tables[ins.A];
+                            uint index = (uint)s[fp + ins.C];
+                            if (index >= table.Size)
+                                throw new WasmTrapException(WasmTrapCode.UndefinedElement);
+                            ulong reference = table.Elements[index];
+                            if (reference == 0)
+                                throw new WasmTrapException(WasmTrapCode.UninitializedElement);
+                            target = instance.Store.Functions[(int)reference]!;
+                            if (target.TypeId != instance.TypeIds[ins.Imm])
+                                throw new WasmTrapException(WasmTrapCode.IndirectCallTypeMismatch);
+                            argumentBase = ins.B;
+                        }
+
+                        if (target is WasmModuleFunction module)
+                        {
+                            var callee = module.Compiled;
+                            int calleeFp = fp + argumentBase;
                             PushFrame(function, instance, pc, fp, maxDepth);
                             if (calleeFp + callee.FrameSize > s.Length)
                                 throw new WasmTrapException(WasmTrapCode.CallStackExhausted);
                             Array.Clear(s, calleeFp + callee.ParamCount, callee.LocalCount - callee.ParamCount);
+                            instance = module.Instance;
+                            memory = instance.MemoryBytes;
                             function = callee;
                             code = callee.Code;
                             pc = 0;
                             fp = calleeFp;
                             _top = fp + function.FrameSize;
-                            break;
                         }
-                    case WasmIrOp.CallImport:
-                    case WasmIrOp.CallIndirect:
+                        else
                         {
-                            WasmFunction target;
-                            int argumentBase;
-                            if (ins.Op == WasmIrOp.CallImport)
-                            {
-                                target = instance.Functions[ins.A];
-                                argumentBase = ins.B;
-                            }
-                            else
-                            {
-                                var table = instance.Tables[ins.A];
-                                uint index = (uint)s[fp + ins.C];
-                                if (index >= table.Size)
-                                    throw new WasmTrapException(WasmTrapCode.UndefinedElement);
-                                ulong reference = table.Elements[index];
-                                if (reference == 0)
-                                    throw new WasmTrapException(WasmTrapCode.UninitializedElement);
-                                target = instance.Store.Functions[(int)reference]!;
-                                if (target.TypeId != instance.TypeIds[ins.Imm])
-                                    throw new WasmTrapException(WasmTrapCode.IndirectCallTypeMismatch);
-                                argumentBase = ins.B;
-                            }
-
-                            if (target is WasmModuleFunction module)
-                            {
-                                var callee = module.Compiled;
-                                int calleeFp = fp + argumentBase;
-                                PushFrame(function, instance, pc, fp, maxDepth);
-                                if (calleeFp + callee.FrameSize > s.Length)
-                                    throw new WasmTrapException(WasmTrapCode.CallStackExhausted);
-                                Array.Clear(s, calleeFp + callee.ParamCount, callee.LocalCount - callee.ParamCount);
-                                instance = module.Instance;
-                                memory = instance.MemoryBytes;
-                                function = callee;
-                                code = callee.Code;
-                                pc = 0;
-                                fp = calleeFp;
-                                _top = fp + function.FrameSize;
-                            }
-                            else
-                            {
-                                var host = (WasmHostFunction)target;
-                                var type = host.Type;
-                                int width = Math.Max(type.Parameters.Length, type.Results.Length);
-                                _fuel = fuel;
-                                ChargeHost(host);
-                                CallHost(host, instance, s.AsSpan(fp + argumentBase, width), type);
-                                fuel = _fuel;
-                                memory = instance.MemoryBytes;
-                            }
-                            break;
+                            var host = (WasmHostFunction)target;
+                            var type = host.Type;
+                            int width = Math.Max(type.Parameters.Length, type.Results.Length);
+                            _fuel = fuel;
+                            ChargeHost(host);
+                            CallHost(host, instance, s.AsSpan(fp + argumentBase, width), type);
+                            fuel = _fuel;
+                            memory = instance.MemoryBytes;
                         }
+                        break;
+                    }
                     case WasmIrOp.Copy:
                         s[fp + ins.A] = s[fp + ins.B];
                         break;
                     case WasmIrOp.Moves:
-                        {
-                            int[] moves = function.Moves;
-                            int end = ins.B + ins.C * 2;
-                            for (int k = ins.B; k < end; k += 2)
-                                s[fp + moves[k]] = s[fp + moves[k + 1]];
-                            break;
-                        }
+                    {
+                        int[] moves = function.Moves;
+                        int end = ins.B + ins.C * 2;
+                        for (int k = ins.B; k < end; k += 2)
+                            s[fp + moves[k]] = s[fp + moves[k + 1]];
+                        break;
+                    }
                     case WasmIrOp.Const:
                         s[fp + ins.A] = (ulong)ins.Imm;
                         break;
@@ -478,72 +478,72 @@ internal sealed class WasmExecutor
                         instance.Globals[ins.A].Value = s[fp + ins.B];
                         break;
                     case WasmIrOp.TableGet:
-                        {
-                            var table = instance.Tables[ins.B];
-                            uint index = (uint)s[fp + ins.A];
-                            if (index >= table.Size)
-                                throw TableTrap();
-                            s[fp + ins.A] = table.Elements[index];
-                            break;
-                        }
+                    {
+                        var table = instance.Tables[ins.B];
+                        uint index = (uint)s[fp + ins.A];
+                        if (index >= table.Size)
+                            throw TableTrap();
+                        s[fp + ins.A] = table.Elements[index];
+                        break;
+                    }
                     case WasmIrOp.TableSet:
-                        {
-                            var table = instance.Tables[ins.C];
-                            uint index = (uint)s[fp + ins.A];
-                            if (index >= table.Size)
-                                throw TableTrap();
-                            table.Elements[index] = s[fp + ins.B];
-                            break;
-                        }
+                    {
+                        var table = instance.Tables[ins.C];
+                        uint index = (uint)s[fp + ins.A];
+                        if (index >= table.Size)
+                            throw TableTrap();
+                        table.Elements[index] = s[fp + ins.B];
+                        break;
+                    }
                     case WasmIrOp.TableSize:
                         s[fp + ins.A] = instance.Tables[ins.B].Size;
                         break;
                     case WasmIrOp.TableGrow:
-                        {
-                            uint delta = (uint)s[fp + ins.B];
-                            int old = instance.Tables[ins.C].Grow(delta, s[fp + ins.A]);
-                            if (old >= 0)
-                                fuel -= delta >> 4;
-                            s[fp + ins.A] = (uint)old;
-                            break;
-                        }
+                    {
+                        uint delta = (uint)s[fp + ins.B];
+                        int old = instance.Tables[ins.C].Grow(delta, s[fp + ins.A]);
+                        if (old >= 0)
+                            fuel -= delta >> 4;
+                        s[fp + ins.A] = (uint)old;
+                        break;
+                    }
                     case WasmIrOp.TableFill:
-                        {
-                            var table = instance.Tables[(int)ins.Imm];
-                            uint index = (uint)s[fp + ins.A];
-                            uint count = (uint)s[fp + ins.C];
-                            if ((ulong)index + count > table.Size)
-                                throw TableTrap();
-                            fuel -= count >> 6;
-                            Array.Fill(table.Elements, s[fp + ins.B], (int)index, (int)count);
-                            break;
-                        }
+                    {
+                        var table = instance.Tables[(int)ins.Imm];
+                        uint index = (uint)s[fp + ins.A];
+                        uint count = (uint)s[fp + ins.C];
+                        if ((ulong)index + count > table.Size)
+                            throw TableTrap();
+                        fuel -= count >> 6;
+                        Array.Fill(table.Elements, s[fp + ins.B], (int)index, (int)count);
+                        break;
+                    }
                     case WasmIrOp.TableCopy:
-                        {
-                            var destination = instance.Tables[(int)(ins.Imm >> 32)];
-                            var source = instance.Tables[(int)(ins.Imm & 0xFFFFFFFF)];
-                            uint d = (uint)s[fp + ins.A];
-                            uint from = (uint)s[fp + ins.B];
-                            uint count = (uint)s[fp + ins.C];
-                            if ((ulong)d + count > destination.Size || (ulong)from + count > source.Size)
-                                throw TableTrap();
-                            fuel -= count >> 6;
-                            Array.Copy(source.Elements, from, destination.Elements, d, count);
-                            break;
-                        }
+                    {
+                        var destination = instance.Tables[(int)(ins.Imm >> 32)];
+                        var source = instance.Tables[(int)(ins.Imm & 0xFFFFFFFF)];
+                        uint d = (uint)s[fp + ins.A];
+                        uint from = (uint)s[fp + ins.B];
+                        uint count = (uint)s[fp + ins.C];
+                        if ((ulong)d + count > destination.Size || (ulong)from + count > source.Size)
+                            throw TableTrap();
+                        fuel -= count >> 6;
+                        Array.Copy(source.Elements, from, destination.Elements, d, count);
+                        break;
+                    }
                     case WasmIrOp.TableInit:
-                        {
-                            var table = instance.Tables[(int)(ins.Imm >> 32)];
-                            var segment = instance.ElementSegments[(int)(ins.Imm & 0xFFFFFFFF)];
-                            uint d = (uint)s[fp + ins.A];
-                            uint from = (uint)s[fp + ins.B];
-                            uint count = (uint)s[fp + ins.C];
-                            if ((ulong)d + count > table.Size || (ulong)from + count > (ulong)segment.Length)
-                                throw TableTrap();
-                            fuel -= count >> 6;
-                            Array.Copy(segment, from, table.Elements, d, count);
-                            break;
-                        }
+                    {
+                        var table = instance.Tables[(int)(ins.Imm >> 32)];
+                        var segment = instance.ElementSegments[(int)(ins.Imm & 0xFFFFFFFF)];
+                        uint d = (uint)s[fp + ins.A];
+                        uint from = (uint)s[fp + ins.B];
+                        uint count = (uint)s[fp + ins.C];
+                        if ((ulong)d + count > table.Size || (ulong)from + count > (ulong)segment.Length)
+                            throw TableTrap();
+                        fuel -= count >> 6;
+                        Array.Copy(segment, from, table.Elements, d, count);
+                        break;
+                    }
                     case WasmIrOp.ElemDrop:
                         instance.ElementSegments[ins.A] = Array.Empty<ulong>();
                         break;
@@ -551,48 +551,48 @@ internal sealed class WasmExecutor
                         s[fp + ins.A] = instance.Memory!.Pages;
                         break;
                     case WasmIrOp.MemoryGrow:
-                        {
-                            uint delta = (uint)s[fp + ins.A];
-                            int old = instance.Memory!.Grow(delta);
-                            if (old >= 0)
-                                fuel -= (long)delta << 8;
-                            s[fp + ins.A] = (uint)old;
-                            memory = instance.MemoryBytes;
-                            break;
-                        }
+                    {
+                        uint delta = (uint)s[fp + ins.A];
+                        int old = instance.Memory!.Grow(delta);
+                        if (old >= 0)
+                            fuel -= (long)delta << 8;
+                        s[fp + ins.A] = (uint)old;
+                        memory = instance.MemoryBytes;
+                        break;
+                    }
                     case WasmIrOp.MemoryFill:
-                        {
-                            uint d = (uint)s[fp + ins.A];
-                            uint count = (uint)s[fp + ins.C];
-                            if ((ulong)d + count > (ulong)memory.Length)
-                                throw MemoryTrap();
-                            fuel -= count >> 6;
-                            memory.AsSpan((int)d, (int)count).Fill((byte)s[fp + ins.B]);
-                            break;
-                        }
+                    {
+                        uint d = (uint)s[fp + ins.A];
+                        uint count = (uint)s[fp + ins.C];
+                        if ((ulong)d + count > (ulong)memory.Length)
+                            throw MemoryTrap();
+                        fuel -= count >> 6;
+                        memory.AsSpan((int)d, (int)count).Fill((byte)s[fp + ins.B]);
+                        break;
+                    }
                     case WasmIrOp.MemoryCopy:
-                        {
-                            uint d = (uint)s[fp + ins.A];
-                            uint from = (uint)s[fp + ins.B];
-                            uint count = (uint)s[fp + ins.C];
-                            if ((ulong)d + count > (ulong)memory.Length || (ulong)from + count > (ulong)memory.Length)
-                                throw MemoryTrap();
-                            fuel -= count >> 6;
-                            memory.AsSpan((int)from, (int)count).CopyTo(memory.AsSpan((int)d, (int)count));
-                            break;
-                        }
+                    {
+                        uint d = (uint)s[fp + ins.A];
+                        uint from = (uint)s[fp + ins.B];
+                        uint count = (uint)s[fp + ins.C];
+                        if ((ulong)d + count > (ulong)memory.Length || (ulong)from + count > (ulong)memory.Length)
+                            throw MemoryTrap();
+                        fuel -= count >> 6;
+                        memory.AsSpan((int)from, (int)count).CopyTo(memory.AsSpan((int)d, (int)count));
+                        break;
+                    }
                     case WasmIrOp.MemoryInit:
-                        {
-                            var segment = instance.DataSegments[(int)ins.Imm];
-                            uint d = (uint)s[fp + ins.A];
-                            uint from = (uint)s[fp + ins.B];
-                            uint count = (uint)s[fp + ins.C];
-                            if ((ulong)d + count > (ulong)memory.Length || (ulong)from + count > (ulong)segment.Length)
-                                throw MemoryTrap();
-                            fuel -= count >> 6;
-                            segment.AsSpan((int)from, (int)count).CopyTo(memory.AsSpan((int)d, (int)count));
-                            break;
-                        }
+                    {
+                        var segment = instance.DataSegments[(int)ins.Imm];
+                        uint d = (uint)s[fp + ins.A];
+                        uint from = (uint)s[fp + ins.B];
+                        uint count = (uint)s[fp + ins.C];
+                        if ((ulong)d + count > (ulong)memory.Length || (ulong)from + count > (ulong)segment.Length)
+                            throw MemoryTrap();
+                        fuel -= count >> 6;
+                        segment.AsSpan((int)from, (int)count).CopyTo(memory.AsSpan((int)d, (int)count));
+                        break;
+                    }
                     case WasmIrOp.DataDrop:
                         instance.DataSegments[ins.A] = Array.Empty<byte>();
                         break;
@@ -660,11 +660,11 @@ internal sealed class WasmExecutor
                     case WasmIrOp.I32AddImm: s[fp + ins.A] = (uint)s[fp + ins.B] + (uint)ins.Imm; break;
                     case WasmIrOp.F32MulImm: s[fp + ins.A] = Bits(F32(s[fp + ins.B]) * F32((ulong)ins.Imm)); break;
                     case WasmIrOp.GlobalAddI32:
-                        {
-                            var global = instance.Globals[ins.A];
-                            global.Value = (uint)global.Value + (uint)ins.Imm;
-                            break;
-                        }
+                    {
+                        var global = instance.Globals[ins.A];
+                        global.Value = (uint)global.Value + (uint)ins.Imm;
+                        break;
+                    }
 
                     case WasmIrOp.I32Eqz: s[fp + ins.A] = (uint)s[fp + ins.B] == 0 ? 1UL : 0UL; break;
                     case WasmIrOp.I32Eq: s[fp + ins.A] = (uint)s[fp + ins.B] == (uint)s[fp + ins.C] ? 1UL : 0UL; break;
@@ -710,39 +710,39 @@ internal sealed class WasmExecutor
                     case WasmIrOp.I32Sub: s[fp + ins.A] = (uint)s[fp + ins.B] - (uint)s[fp + ins.C]; break;
                     case WasmIrOp.I32Mul: s[fp + ins.A] = (uint)s[fp + ins.B] * (uint)s[fp + ins.C]; break;
                     case WasmIrOp.I32DivS:
-                        {
-                            int a = (int)s[fp + ins.B], b = (int)s[fp + ins.C];
-                            if (b == 0)
-                                throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
-                            if (a == int.MinValue && b == -1)
-                                throw new WasmTrapException(WasmTrapCode.IntegerOverflow);
-                            s[fp + ins.A] = (uint)(a / b);
-                            break;
-                        }
+                    {
+                        int a = (int)s[fp + ins.B], b = (int)s[fp + ins.C];
+                        if (b == 0)
+                            throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
+                        if (a == int.MinValue && b == -1)
+                            throw new WasmTrapException(WasmTrapCode.IntegerOverflow);
+                        s[fp + ins.A] = (uint)(a / b);
+                        break;
+                    }
                     case WasmIrOp.I32DivU:
-                        {
-                            uint b = (uint)s[fp + ins.C];
-                            if (b == 0)
-                                throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
-                            s[fp + ins.A] = (uint)s[fp + ins.B] / b;
-                            break;
-                        }
+                    {
+                        uint b = (uint)s[fp + ins.C];
+                        if (b == 0)
+                            throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
+                        s[fp + ins.A] = (uint)s[fp + ins.B] / b;
+                        break;
+                    }
                     case WasmIrOp.I32RemS:
-                        {
-                            int a = (int)s[fp + ins.B], b = (int)s[fp + ins.C];
-                            if (b == 0)
-                                throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
-                            s[fp + ins.A] = b == -1 ? 0UL : (uint)(a % b);
-                            break;
-                        }
+                    {
+                        int a = (int)s[fp + ins.B], b = (int)s[fp + ins.C];
+                        if (b == 0)
+                            throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
+                        s[fp + ins.A] = b == -1 ? 0UL : (uint)(a % b);
+                        break;
+                    }
                     case WasmIrOp.I32RemU:
-                        {
-                            uint b = (uint)s[fp + ins.C];
-                            if (b == 0)
-                                throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
-                            s[fp + ins.A] = (uint)s[fp + ins.B] % b;
-                            break;
-                        }
+                    {
+                        uint b = (uint)s[fp + ins.C];
+                        if (b == 0)
+                            throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
+                        s[fp + ins.A] = (uint)s[fp + ins.B] % b;
+                        break;
+                    }
                     case WasmIrOp.I32And: s[fp + ins.A] = (uint)s[fp + ins.B] & (uint)s[fp + ins.C]; break;
                     case WasmIrOp.I32Or: s[fp + ins.A] = (uint)s[fp + ins.B] | (uint)s[fp + ins.C]; break;
                     case WasmIrOp.I32Xor: s[fp + ins.A] = (uint)s[fp + ins.B] ^ (uint)s[fp + ins.C]; break;
@@ -759,39 +759,39 @@ internal sealed class WasmExecutor
                     case WasmIrOp.I64Sub: s[fp + ins.A] = s[fp + ins.B] - s[fp + ins.C]; break;
                     case WasmIrOp.I64Mul: s[fp + ins.A] = s[fp + ins.B] * s[fp + ins.C]; break;
                     case WasmIrOp.I64DivS:
-                        {
-                            long a = (long)s[fp + ins.B], b = (long)s[fp + ins.C];
-                            if (b == 0)
-                                throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
-                            if (a == long.MinValue && b == -1)
-                                throw new WasmTrapException(WasmTrapCode.IntegerOverflow);
-                            s[fp + ins.A] = (ulong)(a / b);
-                            break;
-                        }
+                    {
+                        long a = (long)s[fp + ins.B], b = (long)s[fp + ins.C];
+                        if (b == 0)
+                            throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
+                        if (a == long.MinValue && b == -1)
+                            throw new WasmTrapException(WasmTrapCode.IntegerOverflow);
+                        s[fp + ins.A] = (ulong)(a / b);
+                        break;
+                    }
                     case WasmIrOp.I64DivU:
-                        {
-                            ulong b = s[fp + ins.C];
-                            if (b == 0)
-                                throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
-                            s[fp + ins.A] = s[fp + ins.B] / b;
-                            break;
-                        }
+                    {
+                        ulong b = s[fp + ins.C];
+                        if (b == 0)
+                            throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
+                        s[fp + ins.A] = s[fp + ins.B] / b;
+                        break;
+                    }
                     case WasmIrOp.I64RemS:
-                        {
-                            long a = (long)s[fp + ins.B], b = (long)s[fp + ins.C];
-                            if (b == 0)
-                                throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
-                            s[fp + ins.A] = b == -1 ? 0UL : (ulong)(a % b);
-                            break;
-                        }
+                    {
+                        long a = (long)s[fp + ins.B], b = (long)s[fp + ins.C];
+                        if (b == 0)
+                            throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
+                        s[fp + ins.A] = b == -1 ? 0UL : (ulong)(a % b);
+                        break;
+                    }
                     case WasmIrOp.I64RemU:
-                        {
-                            ulong b = s[fp + ins.C];
-                            if (b == 0)
-                                throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
-                            s[fp + ins.A] = s[fp + ins.B] % b;
-                            break;
-                        }
+                    {
+                        ulong b = s[fp + ins.C];
+                        if (b == 0)
+                            throw new WasmTrapException(WasmTrapCode.IntegerDivideByZero);
+                        s[fp + ins.A] = s[fp + ins.B] % b;
+                        break;
+                    }
                     case WasmIrOp.I64And: s[fp + ins.A] = s[fp + ins.B] & s[fp + ins.C]; break;
                     case WasmIrOp.I64Or: s[fp + ins.A] = s[fp + ins.B] | s[fp + ins.C]; break;
                     case WasmIrOp.I64Xor: s[fp + ins.A] = s[fp + ins.B] ^ s[fp + ins.C]; break;

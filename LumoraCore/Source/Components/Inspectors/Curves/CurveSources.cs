@@ -49,12 +49,12 @@ public static class CurveSources
             case SyncFieldList<float2> points when member.EndsWith("Curve", StringComparison.Ordinal):
                 return new PointListCurveSource(owner, member, points);
             case SyncFieldList<float> times when member.EndsWith("Times", StringComparison.Ordinal):
-                {
-                    string valuesName = member[..^"Times".Length] + "Values";
-                    return ValueOf(owner, valuesName) is SyncFieldList<float> values
-                        ? new PairedListCurveSource(owner, member, times, values)
-                        : null;
-                }
+            {
+                string valuesName = member[..^"Times".Length] + "Values";
+                return ValueOf(owner, valuesName) is SyncFieldList<float> values
+                    ? new PairedListCurveSource(owner, member, times, values)
+                    : null;
+            }
         }
 
         // SyncList<GradientStop<T>> for a T the editor can split into channels

@@ -199,47 +199,47 @@ internal static class ShaderDeclarations
                 case "if":
                 case "ifdef":
                 case "ifndef":
+                {
+                    bool result = false;
+                    if (active)
                     {
-                        bool result = false;
-                        if (active)
-                        {
-                            bool? value = name == "if" ? Condition(rest) : Single(rest) is { } label ? Defines.ContainsKey(label) == (name == "ifdef") : null;
-                            if (value == null)
-                                return false;
-                            result = value.Value;
-                        }
-                        branches.Add(new Branch { Outer = active, Taken = result, Active = result });
-                        return true;
+                        bool? value = name == "if" ? Condition(rest) : Single(rest) is { } label ? Defines.ContainsKey(label) == (name == "ifdef") : null;
+                        if (value == null)
+                            return false;
+                        result = value.Value;
                     }
+                    branches.Add(new Branch { Outer = active, Taken = result, Active = result });
+                    return true;
+                }
                 case "elif":
+                {
+                    if (branches.Count == 0 || branches[^1].SawElse)
+                        return false;
+                    var top = branches[^1];
+                    bool result = false;
+                    if (top.Outer)
                     {
-                        if (branches.Count == 0 || branches[^1].SawElse)
+                        bool? value = Condition(rest);
+                        if (value == null)
                             return false;
-                        var top = branches[^1];
-                        bool result = false;
-                        if (top.Outer)
-                        {
-                            bool? value = Condition(rest);
-                            if (value == null)
-                                return false;
-                            result = !top.Taken && value.Value;
-                        }
-                        top.Active = result;
-                        top.Taken |= result;
-                        branches[^1] = top;
-                        return true;
+                        result = !top.Taken && value.Value;
                     }
+                    top.Active = result;
+                    top.Taken |= result;
+                    branches[^1] = top;
+                    return true;
+                }
                 case "else":
-                    {
-                        if (branches.Count == 0 || branches[^1].SawElse || (branches[^1].Outer && rest.Length != 0))
-                            return false;
-                        var top = branches[^1];
-                        top.Active = top.Outer && !top.Taken;
-                        top.Taken = true;
-                        top.SawElse = true;
-                        branches[^1] = top;
-                        return true;
-                    }
+                {
+                    if (branches.Count == 0 || branches[^1].SawElse || (branches[^1].Outer && rest.Length != 0))
+                        return false;
+                    var top = branches[^1];
+                    top.Active = top.Outer && !top.Taken;
+                    top.Taken = true;
+                    top.SawElse = true;
+                    branches[^1] = top;
+                    return true;
+                }
                 case "endif":
                     if (branches.Count == 0 || (branches[^1].Outer && rest.Length != 0))
                         return false;
@@ -253,14 +253,14 @@ internal static class ShaderDeclarations
                 case "define":
                     return Define(rest);
                 case "undef":
-                    {
-                        if (Single(rest) is not { } label)
-                            return false;
-                        if (Defines.TryGetValue(label, out var body) && body == null)
-                            return false;
-                        Defines.Remove(label);
-                        return true;
-                    }
+                {
+                    if (Single(rest) is not { } label)
+                        return false;
+                    if (Defines.TryGetValue(label, out var body) && body == null)
+                        return false;
+                    Defines.Remove(label);
+                    return true;
+                }
                 case "include":
                     return Follow(rest, path, depth);
                 default:

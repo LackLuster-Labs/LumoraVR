@@ -12,7 +12,7 @@ namespace LiteNetLib
         public int PacketPoolSize = 1000;
 
         public int PoolCount => _poolCount;
-
+        
         private NetPacket PoolGetWithData(PacketProperty property, byte[] data, int start, int length)
         {
             int headerSize = NetPacket.GetHeaderSize(property);
@@ -47,11 +47,11 @@ namespace LiteNetLib
                 packet = _poolHead;
                 if (packet == null)
                     return new NetPacket(size);
-
+                
                 _poolHead = _poolHead.Next;
                 _poolCount--;
             }
-
+            
             packet.Size = size;
             if (packet.RawData.Length < size)
                 packet.RawData = new byte[size];
@@ -65,7 +65,7 @@ namespace LiteNetLib
                 //Don't pool big packets. Save memory
                 return;
             }
-
+            
             packet.RawData[0] = 0;
             lock (_poolLock)
             {

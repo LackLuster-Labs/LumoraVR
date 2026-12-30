@@ -63,7 +63,7 @@ public static class MathExtensions
             b.X.X, b.X.Y, b.X.Z, 0f,   // c0 = Godot column 0
             b.Y.X, b.Y.Y, b.Y.Z, 0f,   // c1 = Godot column 1
             b.Z.X, b.Z.Y, b.Z.Z, 0f,   // c2 = Godot column 2
-            o.X, o.Y, o.Z, 1f    // c3 = translation
+            o.X,   o.Y,   o.Z,   1f    // c3 = translation
         );
     }
 

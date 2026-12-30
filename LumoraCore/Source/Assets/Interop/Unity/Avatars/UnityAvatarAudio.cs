@@ -112,14 +112,14 @@ public static partial class UnityAvatarBuilder
                 return cue.Pitch;
             case "MinDistance":
             case "MaxDistance":
-                {
-                    var output = slot.GetComponent<AudioOutput>();
-                    if (output == null || !OwnDistances.TryGetValue(output, out var straight))
-                        return null;
-                    if (attribute == "MaxDistance")
-                        return output.MaxDistance;
-                    return straight.Value ? output.MinDistance : null;
-                }
+            {
+                var output = slot.GetComponent<AudioOutput>();
+                if (output == null || !OwnDistances.TryGetValue(output, out var straight))
+                    return null;
+                if (attribute == "MaxDistance")
+                    return output.MaxDistance;
+                return straight.Value ? output.MinDistance : null;
+            }
             default:
                 return null;
         }
