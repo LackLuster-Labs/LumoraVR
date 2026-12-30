@@ -46,7 +46,7 @@ internal static class PeopleMetrics
     public const float TileGap = 10f;
     public const int TileMaxColumns = 6;
 
-    public static float BubbleFont => DashTheme.FontBody * EngineSettings.TextScale;
+    public const float BubbleFont = DashTheme.FontBody;
     public const float BubblePadX = 12f;
     public const float BubblePadY = 8f;
     public const float BubbleMetaHeight = 14f;
