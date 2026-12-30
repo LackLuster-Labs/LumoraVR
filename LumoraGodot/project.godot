@@ -553,7 +553,8 @@ jolt_physics_3d/limits/temporary_memory_buffer_size.android=32
 
 rendering_device/staging_buffer/block_size_kb=1024
 rendering_device/staging_buffer/texture_upload_region_size_px=256
-rendering_device/staging_buffer/trim_transfer_workers=true
+rendering_device/staging_buffer/trim_transfer_workers=false
+rendering_device/staging_buffer/trim_transfer_workers.android=true
 rendering_device/pipeline_cache/enable=false
 rendering_device/shaders/respv_parse_on_demand=true
 rendering_device/shaders/skip_ubershader_above_kb=0
