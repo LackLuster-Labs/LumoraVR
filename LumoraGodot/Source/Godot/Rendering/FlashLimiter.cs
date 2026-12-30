@@ -12,7 +12,7 @@ namespace Lumora.Source.Godot.Rendering;
 // Never blend old imagery into a new view. Only attenuate sudden rises in the current colour.
 internal sealed class FlashLimiter
 {
-    private const string Compute = """
+	private const string Compute = """
         #version 450
         layout(local_size_x=8, local_size_y=8) in;
         layout(rgba16f, set=0, binding=0) uniform image2D scene;
@@ -62,7 +62,7 @@ internal sealed class FlashLimiter
             float scale = gain / (1.0 + max(0.0, peak - 1.0) * (1.0 - gain));
             imageStore(scene, p, vec4(current.rgb * scale, current.a));
         }
-    """;
+""";
 
 	private readonly StringName _context = new("lumora_flash_limiter");
 	private readonly StringName _history = new("view_brightness");
