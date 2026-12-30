@@ -240,6 +240,12 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
             {
                 asset.SetCustomShader(shaderPath);
             }
+            if (suppress)
+            {
+                // Keep the material's normal blend and culling behaviour, but use Lumora's
+                // shipped unlit shader instead of an arbitrary animated shader.
+                asset.SetCustomShader(MaterialVariantSource.UnlitFile(BlendMode.Value, Culling.Value));
+            }
 
             var shaderAsset = Shader.Asset;
             var shaderSource = shaderAsset?.Source;
