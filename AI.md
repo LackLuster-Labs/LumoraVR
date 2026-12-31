@@ -1,6 +1,7 @@
 # AI disclosure
 
-We use AI tools during development, mainly Claude Code and previously GitHub Copilot. This includes documentation, code comments, debugging, tests, workflow scripts and coding ideas.
+We Have used AI tools during development, mainly Claude Code and previously GitHub Copilot in the past. This includes documentation, code comments, debugging, tests, workflow scripts and coding ideas.
+Mostly was used for test workflows.
 
 Some changes use AI feedback on code a contributor wrote. Others include AI-written code. Maintainers and contributors still make the design decisions and are responsible for reviewing, testing and maintaining what they submit. This is the project-wide disclosure; individual files and commits aren't labelled.
 
