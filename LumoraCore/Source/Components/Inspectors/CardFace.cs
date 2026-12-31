@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Helio.UI;
 using Helio.UI.Layout;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Components.Interaction;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
@@ -21,6 +22,7 @@ internal static class CardFace
     private const float PictureHeight = 112f;
     private const float PictureSide = 96f;
     private const float PictureLeft = 16f;
+    private const float PointerGap = 24f;
 
     // a table line shows in each machine's language, a line too long for the card is cut once in English like any name
     public static void Build(Slot slot, color accent, in LocaleText label, color? swatch = null, Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.TextureAsset>? picture = null)
@@ -36,8 +38,7 @@ internal static class CardFace
         var rect = slot.AttachComponent<RectTransform>();
         rect.AnchorMin.Value = new float2(0.5f, 0.5f);
         rect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        rect.OffsetMin.Value = new float2(-StartWidth * 0.5f, -height * 0.5f);
-        rect.OffsetMax.Value = new float2(StartWidth * 0.5f, height * 0.5f);
+        Place(rect, height, carried: false);
 
         var canvas = slot.AttachComponent<Canvas>();
         canvas.SizeCollider.Value = true;
@@ -49,6 +50,12 @@ internal static class CardFace
         {
             canvas.Overlay.Value = true;
             canvas.TakesBeamFirst = true;
+        }
+
+        if (slot.GetComponent<Grabbable>() is { } grabbable)
+        {
+            grabbable.OnLocalGrabbed += _ => SetCarried(canvas, rect, height, carried: true);
+            grabbable.OnLocalReleased += _ => SetCarried(canvas, rect, height, carried: false);
         }
 
         slot.GetOrAttachComponent<UITheme>();
@@ -74,6 +81,10 @@ internal static class CardFace
         if (overlay)
             depth.DepthTest.Value = Lumora.Core.Assets.ZTest.Always;
         backing.Material.Target = depth;
+        // New background to locally render on top of UI without syncing to other players
+        var top = ui.Panel(InspectorUI.HeaderColor);
+        top.Slot.AttachComponent<SkipLayout>();
+        InspectorUI.FillParent(top.RectTransform!);
 
         var bar = ui.Panel(accent);
         bar.Slot.AttachComponent<SkipLayout>();
@@ -123,5 +134,25 @@ internal static class CardFace
             text.Content.Value = plain[..(MostCharacters - 3)] + "...";
         }
         return text;
+    }
+
+    private static void Place(RectTransform rect, float height, bool carried)
+    {
+        var corner = carried ? new float2(PointerGap, -PointerGap) : new float2(-StartWidth * 0.5f, height * 0.5f);
+        rect.Pivot.Value = carried ? new float2(0f, 1f) : new float2(0.5f, 0.5f);
+        rect.OffsetMin.Value = corner - new float2(0f, height);
+        rect.OffsetMax.Value = corner + new float2(StartWidth, 0f);
+    }
+
+    private static void SetCarried(Canvas canvas, RectTransform rect, float height, bool carried)
+    {
+        if (canvas.IsDestroyed || canvas.World is not { } world) return;
+        // Slot goes to the center of the card upon release
+        if (!carried) canvas.Slot.GlobalPosition = canvas.Slot.LocalPointToGlobal(canvas.CanvasToLocal(rect.BoundingRect.Center));
+        Place(rect, height, carried);
+        if (world.IsUserspace) return;
+        // The card renders on top of other UI elements ONLY for the user holding it
+        canvas.Exclusive.Target = carried ? world.LocalUser! : null!;
+        canvas.Overlay.Value = carried;
     }
 }
