@@ -238,16 +238,17 @@ public sealed class InteractionBeam : Component
         _contextMenuOpen = contextMenuOpen;
     }
 
-    // carry distance in HoldSpace, null when nothing is held. beam, cursor and holder share the point
+    // carry distance in HoldSpace, null when nothing is held. beam, cursor and holder share the point unless EndsPastLoad
     // reachPast lets a carried card still hit a panel just past it
-    // seesPanels casts on to panels behind the load with the beam still ending on the load, the field a card goes on
-    // usually sits behind it -xlinka
+    // seesPanels casts on to panels behind the load, the field a card goes on usually sits behind it -xlinka, IShamelesSI
     public void SetHoldDistance(float? distance, float reachPast = 0f, bool seesPanels = false)
     {
         _holdDistance = distance.HasValue && distance.Value > 0f && !float.IsNaN(distance.Value) ? distance : null;
         _holdReachPast = _holdDistance.HasValue && reachPast > 0f && !float.IsNaN(reachPast) ? reachPast : 0f;
         _holdSeesPanels = _holdDistance.HasValue && seesPanels;
     }
+
+    private bool EndsPastLoad => _holdSeesPanels && !_externalAim && _currentTarget != null;
 
     // a beam stretching the other hands load bends onto the spot it took, the load turns and resizes about the other
     // hand so that spot wanders off the straight beam. local to the slot it hit, only drawn while holding -xlinka
@@ -563,7 +564,7 @@ public sealed class InteractionBeam : Component
             _rayOrigin = origin;
             _rayDirection = direction;
 
-            if (_holdDistance is float hold)
+            if (_holdDistance is float hold && !EndsPastLoad)
             {
                 endPoint = origin + direction * hold;
                 cursorDistance = hold;
@@ -1307,12 +1308,13 @@ public sealed class InteractionBeam : Component
         ProcessPointerActions(delta);
 
         bool clampedAtUserspace = yieldClamp >= 0f;
-        float beamLength = holdingOnBeam
+        bool endsOnLoad = holdingOnBeam && !EndsPastLoad;
+        float beamLength = endsOnLoad
             ? (_externalAim && Slot != null ? heldAlong : carryEnd)
             : hoveredTarget != null
                 ? hoveredDistance
                 : (clampedAtUserspace ? yieldClamp : blockingDistance);
-        float3 beamEndPoint = !holdingOnBeam && hoveredTarget != null
+        float3 beamEndPoint = !endsOnLoad && hoveredTarget != null
             ? _currentHitPoint
             : new float3(
                 origin.x + direction.x * beamLength,

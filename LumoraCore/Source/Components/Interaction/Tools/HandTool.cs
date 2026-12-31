@@ -2195,7 +2195,8 @@ public sealed class HandTool : Tool
 
         // a UI row offering a reference card beats grabbing the panel, grip a member row to pull the card, grip the
         // frame to move the window -xlinka
-        var grabbable = pulled ?? TryPullProxyFromUI(laser) ?? FindBestGrabbable(_grabber, laser.CurrentTarget, laser.CurrentHitSlot);
+        pulled ??= TryPullProxyFromUI(laser);
+        var grabbable = pulled ?? FindBestGrabbable(_grabber, laser.CurrentTarget, laser.CurrentHitSlot);
         if (grabbable == null)
         {
             return;
@@ -2222,6 +2223,11 @@ public sealed class HandTool : Tool
         if (!_grabber.TryGrab(grabbable, out var held) || held == null)
         {
             return;
+        }
+
+        if (pulled == null && IsCard(held))
+        {
+            ((Component)held).Slot.GlobalPosition = holder.GlobalPosition;
         }
 
         _isHoldingWithLaser = true;
@@ -2298,14 +2304,15 @@ public sealed class HandTool : Tool
         var held = _grabber.GrabbedObjects;
         for (int i = 0; i < held.Count; i++)
         {
-            if (held[i] is Component { Slot: { } slot }
-                && (slot.GetComponent<ReferenceGrip>() is { Temporary.Value: true } || slot.GetComponent<ValueGrip>() != null))
+            if (IsCard(held[i]))
             {
                 return true;
             }
         }
         return false;
     }
+
+    private static bool IsCard(IGrabbable item) => item is Component { Slot: { } slot } && (slot.GetComponent<ReferenceGrip>() is { Temporary.Value: true } || slot.GetComponent<ValueGrip>() != null);
 
     // use the cursor cast ray rather than the hand origin under external cameras
     // pastLoad permits reaching the field behind the carried card - xlinka
@@ -2754,7 +2761,7 @@ public sealed class HandTool : Tool
     // aim before placing, beam and carried object have to come off the same ray -xlinka
     private void WriteHolderPose(InteractionBeam laser, Slot holder, float delta)
     {
-        laser.SetHoldDistance(_laserGrabDistance);
+        laser.SetHoldDistance(_laserGrabDistance, seesPanels: CarriesCard());
         laser.RefreshHeldAim(delta);
         UpdateHolderPosition(laser, holder);
         UpdateHolderRotation(laser, holder);
