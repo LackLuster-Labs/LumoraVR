@@ -6,12 +6,13 @@ using Lumora.Core.Input;
 using Lumora.Core.Input.Worn;
 using Lumora.Core.Math;
 using Lumora.Core.Components.Avatar;
+using Lumora.Core.Components.UI;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-[DefaultUpdateOrder(-1000000)] 
+[DefaultUpdateOrder(-1000000)]
 public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
 {
     public readonly Sync<int> DeviceIndex = null!;
@@ -46,6 +47,8 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
     private bool _isRegistered;
     private StreamedTransform _streamDriver = null!;
     private bool _streamDriverChecked;
+    private Slot? _offsetMiddleMan;
+    private bool _offsetMiddleManChecked;
 
     // pure read, never writes a synced field so reading it remotely or from the inspector cant replicate anything
     // DeviceIndex and Node only get written from the update path
@@ -195,7 +198,9 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
     {
         if (NodeRoot.Target == null)
         {
-            NodeRoot.Target = Slot.AddSlot("BodyNode");
+            // middleman touched this -lillypk
+            var parent = Slot.FindChild("OffsetMiddleMan", recursive: false) ?? Slot;
+            NodeRoot.Target = parent.AddSlot("BodyNode");
 
             var objectSlot = NodeRoot.Target.AttachComponent<AvatarSocket>();
             Socket.Target = objectSlot;
@@ -283,6 +288,7 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
 
         bool tracking = false;
         bool isActive = false;
+        bool posed = false;
         float3 pos = float3.Zero;
         floatQ rot = floatQ.Identity;
         BodyNode node = PreferredNode.Value ?? BodyNode.NONE;
@@ -291,7 +297,7 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
         {
             tracking = device.IsTracking;
             isActive = device.IsDeviceActive;
-            bool posed = tracking;
+            posed = tracking;
             if (LetGo && device is ITracker tracker)
                 tracking = BodyTrackerLive(tracker, ref posed);
 
@@ -324,6 +330,8 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
 
             node = device.CorrespondingBodyNode;
             SetIfChanged(Node, node);
+
+            // middleman touched this -lillypk
 
             // resolved index goes into the synced field here so the TrackedDevice getter stays read-only
             // only with PreferredNode, otherwise DeviceIndex is the authored input
@@ -380,6 +388,8 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
                 Slot.LocalRotation.Value = rot;
         }
 
+        WriteOffsetMiddleMan(node, posed);
+
         SetIfChanged(IsTracking, tracking);
         SetIfChanged(IsActive, isActive);
 
@@ -396,6 +406,32 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
         {
             Model.Target.ActiveSelf.Value = ShouldShowReferenceModel(device!, tracking);
         }
+    }
+
+    // middleman touched this -lillypk
+    private void WriteOffsetMiddleMan(BodyNode node, bool posed)
+    {
+        if (!_offsetMiddleManChecked)
+        {
+            _offsetMiddleMan = Slot.FindChild("OffsetMiddleMan", recursive: false);
+            _offsetMiddleManChecked = true;
+        }
+        var middle = _offsetMiddleMan;
+        if (middle == null || middle.IsDestroyed)
+            return;
+
+        float3 middlePosition = float3.Zero;
+        floatQ middleRotation = floatQ.Identity;
+        if (posed && node.IsController())
+        {
+            // both parts are local to this slot, which is in controller space: position shifts along
+            // the controller's own axes, rotation postmultiplies in the same frame -lillypk
+            var chirality = node.GetChirality();
+            middlePosition = HandOffsetPose.Position(chirality);
+            middleRotation = HandOffsetPose.Rotation(chirality);
+        }
+        middle.LocalPosition.SetValueSilently(middlePosition, change: true);
+        middle.LocalRotation.SetValueSilently(middleRotation, change: true);
     }
 
     public void AfterInputUpdate()
@@ -469,5 +505,61 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
             return floatQ.Identity;
         }
         return rot;
+    }
+}
+
+// one offset, two branches: wrist pose for the hand, OffsetMiddleMan for everything else under the
+// controller. never on the controller slot itself, the laser would get it twice there.
+// rotation postmultiplies (device frame, pitches about the wrist hinge) and position is
+// device-local, turned by the device rotation where it lands. while a side is camera-tracked
+// both offsets read zero above; the toggles are untouched so they resume on controller pickup -lillypk
+internal static class HandOffsetPose
+{
+    public static bool HandTrackingActive(Chirality side)
+        => Engine.Current?.InputInterface?.GetHand(side) is { Feed: HandFeed.RuntimeSkeleton, IsTracking: true, CameraHand: true };
+
+    // sliders are xyz, the device frame is not (-Z fingers, +Y thumb): permute x/y/z into it.
+    // right (y,x,-z), left (-y,x,-z) — sideways mirrors, up/forward same both sides -lillypk
+    public static float3 Position(Chirality side)
+        => HandTrackingActive(side) ? float3.Zero : ToDeviceLocal(SettingsScreen.HandOffsetPosition, side);
+
+    public static float3 LaserPosition(Chirality side)
+        => HandTrackingActive(side) ? float3.Zero : ToDeviceLocal(SettingsScreen.LaserOffsetPosition, side);
+
+    public static floatQ Rotation(Chirality side)
+        => HandTrackingActive(side) ? floatQ.Identity : ToRotation(SettingsScreen.HandOffsetRotationDegrees, side);
+
+    public static floatQ LaserRotation(Chirality side)
+        => HandTrackingActive(side) ? floatQ.Identity : ToRotation(SettingsScreen.LaserOffsetRotationDegrees, side);
+
+    private static float3 ToDeviceLocal(float3 s, Chirality side)
+        => side == Chirality.Right
+            ? new float3(s.y, s.x, -s.z)
+            : new float3(-s.y, s.x, -s.z);
+
+    private static floatQ ToRotation(Lumora.Core.Math.float3 degrees, Chirality side)
+    {
+        if (degrees == float3.Zero)
+            return floatQ.Identity;
+        if (side == Chirality.Right)
+        {
+            degrees.y = -degrees.y;
+            degrees.z = -degrees.z;
+        }
+        const float degToRad = System.MathF.PI / 180f;
+        return floatQ.Euler(degrees.y * degToRad, degrees.x * degToRad, degrees.z * degToRad);
+    }
+
+    public static void Apply(Chirality side, ref float3 position, ref floatQ rotation)
+    {
+        var offset = Position(side);
+        var offsetRotation = Rotation(side);
+        if (offset == float3.Zero && offsetRotation == floatQ.Identity)
+            return;
+
+        // local: turned by the wrist rotation as it stands, before the rotation offset goes on -lillypk
+        position += rotation * offset;
+        if (offsetRotation != floatQ.Identity)
+            rotation = (rotation * offsetRotation).Normalized;
     }
 }

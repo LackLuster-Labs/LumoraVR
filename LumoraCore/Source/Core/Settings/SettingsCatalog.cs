@@ -85,6 +85,12 @@ public static class SettingsCatalog
     public static readonly SettingRange HapticsStrength = new(0f, 1f, 0.05f);
     // share of a full squeeze, never 0 or an open hand would hold forever -xlinka
     public static readonly SettingRange GripPressure = new(0.05f, 0.95f, 0.05f);
+    // hand and laser calibration offsets, metres and degrees. machine-local: tied to this headset and
+    // its controllers, like tracker smoothing, so they stay off the account -lillypk
+    public static readonly SettingRange HandOffsetPosition = new(-0.1f, 0.1f, 0.005f);
+    public static readonly SettingRange HandOffsetRotation = new(-90f, 90f, 1f);
+    public static readonly SettingRange LaserOffsetPosition = new(-0.1f, 0.1f, 0.005f);
+    public static readonly SettingRange LaserOffsetRotation = new(-90f, 90f, 1f);
     public static readonly SettingRange NoclipSpeed = new(1f, 100f, 0.5f) { Most = 1000f };
     public static readonly SettingRange UserHeight = new(0.5f, 2.5f, 0.01f);
     // 1 keeps the arm its own length, a body built from rigid pieces comes apart at the elbow and wrist when it grows

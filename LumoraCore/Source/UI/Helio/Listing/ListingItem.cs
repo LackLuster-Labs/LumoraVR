@@ -125,6 +125,8 @@ public class ListingSlider : ListingItem
     public float Step;
     public required Func<float> Read;
     public required Action<float> Write;
+    // drags only update the shown value; Write waits for the pointer to let go
+    public bool ApplyOnRelease;
     public Func<float, string>? Format;
     // a typed value may go past the slider's ends up to these, null = the slider's own end - xlinka
     public float? TypedMin;

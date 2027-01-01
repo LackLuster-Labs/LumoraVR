@@ -120,6 +120,12 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
             if (listingRow.Item is not ListingSlider item || !item.Interactable)
                 return;
             float snapped = item.Snap(raw);
+            if (item.ApplyOnRelease)
+            {
+                // drag only previews the value; the setting is written once the pointer lets go
+                listingRow.Preview(item, snapped);
+                return;
+            }
             item.Write(snapped);
             // moving a muted one means you want to hear it - xlinka
             if (item.Tag is SliderMute { } mute && mute.Read())
@@ -132,6 +138,11 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
                 slider.Value.Value = System.Math.Clamp(applied, item.Min, item.Max);
                 slider.UpdateHandleDrives();
             }
+        };
+        slider.Released += _ =>
+        {
+            if (listingRow.Item is ListingSlider { ApplyOnRelease: true, Interactable: true } item)
+                listingRow.CommitPending(item);
         };
         input.EditingStarted += _ => listingRow.StartEdit();
         input.EditingFinished += (_, text) => listingRow.Commit(text);
@@ -180,6 +191,41 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
         private bool _shownMuted;
         // rows are pooled, an edit belongs to the item it started on - xlinka
         private string? _editing;
+        // dragged value of an ApplyOnRelease slider, kept through value refreshes until release
+        private ListingSlider? _pendingFor;
+        private float _pending;
+
+        public void Preview(ListingSlider item, float value)
+        {
+            _pendingFor = item;
+            _pending = value;
+            ShowValue(item, value);
+            float shown = System.Math.Clamp(value, item.Min, item.Max);
+            if (Bar.Value.Value != shown)
+            {
+                Bar.Value.Value = shown;
+                Bar.UpdateHandleDrives();
+            }
+        }
+
+        public void CommitPending(ListingSlider item)
+        {
+            if (!ReferenceEquals(_pendingFor, item))
+                return;
+            float value = _pending;
+            _pendingFor = null;
+            item.Write(value);
+            if (item.Tag is SliderMute { } mute && mute.Read())
+                mute.Write(false);
+            float applied = item.Read();
+            ShowValue(item, applied);
+            float shown = System.Math.Clamp(applied, item.Min, item.Max);
+            if (Bar.Value.Value != shown)
+            {
+                Bar.Value.Value = shown;
+                Bar.UpdateHandleDrives();
+            }
+        }
 
         public void ShowValue(ListingSlider item, float value)
         {
@@ -211,11 +257,15 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
             Shell.Bind(item, useDetailAsHint: true);
             if (item is not ListingSlider slider)
             {
+                _pendingFor = null;
                 Input.Text.Value = item.Detail ?? string.Empty;
                 return;
             }
 
-            float current = slider.Read();
+            bool pending = ReferenceEquals(_pendingFor, slider);
+            if (!pending)
+                _pendingFor = null;
+            float current = pending ? _pending : slider.Read();
             ListingStyle.SetSlider(Bar, slider.Min, slider.Max, System.Math.Clamp(current, slider.Min, slider.Max));
             ListingStyle.SetInteractable(Bar, item.Interactable);
             _typing = Scale(slider) != null;
@@ -257,6 +307,7 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
         public override void Unbind()
         {
             _shownFor = null;
+            _pendingFor = null;
             Shell.Unbind();
             if (Input.IsFocused)
                 Input.Cancel();

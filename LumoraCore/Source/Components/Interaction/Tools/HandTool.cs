@@ -691,20 +691,18 @@ public sealed class HandTool : Tool
         _bodyNodeStream = null;
         _bodyNodeStreamChecked = false;
 
-        var parent = Slot?.Parent;
-        if (parent == null || parent.IsDestroyed)
+        // middleman touched this, walk up to the positioner slot -lillypk
+        for (var parent = Slot?.Parent; parent != null && !parent.IsDestroyed; parent = parent.Parent)
         {
-            return null;
+            var node = parent.GetComponent<TrackedDeviceDriver>()?.PreferredNode.Value;
+            if (node == BodyNode.LeftController || node == BodyNode.RightController)
+            {
+                _bodyNodeSlot = parent;
+                return _bodyNodeSlot;
+            }
         }
 
-        var node = parent.GetComponent<TrackedDeviceDriver>()?.PreferredNode.Value;
-        if (node != BodyNode.LeftController && node != BodyNode.RightController)
-        {
-            return null;
-        }
-
-        _bodyNodeSlot = parent;
-        return _bodyNodeSlot;
+        return null;
     }
 
     // true = AvatarIK places the bone THROUGH the grip reference, its pose node holds the socket
@@ -839,6 +837,13 @@ public sealed class HandTool : Tool
         if (input?.IsVRActive == true)
         {
             ResolveLaserAnchor(out position, out rotation);
+            // middleman touched this -lillypk
+            rotation = (rotation * HandOffsetPose.LaserRotation(Side.Value)).Normalized;
+            // local like the hand offset: authored in controller axes, turned back out of the middleman
+            // rotation above this slot so the shift lands in the same frame the hand offset uses -lillypk
+            var offset = HandOffsetPose.Rotation(Side.Value).Inverse * HandOffsetPose.LaserPosition(Side.Value);
+            if (offset != float3.Zero)
+                position += offset;
         }
 
         if (float3.Distance(_laserSlot.LocalPosition.Value, position) > LaserAnchorEpsilon)

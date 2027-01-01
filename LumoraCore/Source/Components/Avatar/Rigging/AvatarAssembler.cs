@@ -440,10 +440,13 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
     {
         if (controller == null)
             return;
-        if (controller.FindChild("HandTool", recursive: false) != null)
+        // middleman touched this -lillypk
+        var parent = controller.FindChild("OffsetMiddleMan", recursive: false) ?? controller;
+        if (controller.FindChild("HandTool", recursive: false) != null
+            || parent.FindChild("HandTool", recursive: false) != null)
             return;
 
-        var toolSlot = controller.AddSlot("HandTool");
+        var toolSlot = parent.AddSlot("HandTool");
         var tool = toolSlot.AttachComponent<HandTool>();
         tool.Side.Value = side;
     }
@@ -455,8 +458,12 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         if (controller.FindChild(TouchProbeSlotName, recursive: false) != null)
             return;
 
+        var parent = controller.FindChild("OffsetMiddleMan", recursive: false) ?? controller;
+        if (parent.FindChild(TouchProbeSlotName, recursive: false) != null)
+            return;
+
         var user = userRoot?.ActiveUser;
-        var probeSlot = controller.AddLocalSlot(TouchProbeSlotName);
+        var probeSlot = parent.AddLocalSlot(TouchProbeSlotName);
         probeSlot.Persistent.Value = false;
 
         var fingertip = probeSlot.AttachComponent<Touch.FingertipProbe>();
@@ -474,7 +481,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         // probe tip above
         var canvasTouch = probeSlot.AttachComponent<Touch.CanvasTouchSource>();
         canvasTouch.Hand.Value = side;
-        canvasTouch.HandRoot.Target = controller;
+        canvasTouch.HandRoot.Target = parent;
         if (user != null)
             canvasTouch.Owner.Target = user;
     }
@@ -523,7 +530,25 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
             stream.RotationStream.Target = rotStream;
         }
 
-        var hand = controller.AddSlot(isLeft ? "LeftHand" : "RightHand");
+        // the hand offset lives here, between the controller and everything it used to parent: the hand
+        // socket, the hand tool (grabber, holder, laser), touch probes and the body-node socket all
+        // inherit it once instead of it being recomputed at each leaf. TrackedDeviceDriver writes it
+        // every input frame (identity while the toggle is off) and its own streams carry it to peers,
+        // the controller stream below it stays the raw device pose (see other comments mentioning
+        // "middleman touched this") -lillypk
+        var offsetMiddleMan = controller.AddSlot("OffsetMiddleMan");
+        offsetMiddleMan.Persistent.Value = false;
+        if (user != null)
+        {
+            var middleStream = offsetMiddleMan.AttachComponent<StreamedTransform>();
+            var sideName = isLeft ? "LeftHand" : "RightHand";
+            middleStream.PositionStream.Target = user.GetStreamOrAdd<Lumora.Core.Networking.Streams.Float3ValueStream>(
+                sideName + "Offset.Pos", s => s.SetUpdatePeriod(1, 0));
+            middleStream.RotationStream.Target = user.GetStreamOrAdd<Lumora.Core.Networking.Streams.FloatQValueStream>(
+                sideName + "Offset.Rot", s => s.SetUpdatePeriod(1, 0));
+        }
+
+        var hand = offsetMiddleMan.AddSlot(isLeft ? "LeftHand" : "RightHand");
         hand.LocalPosition.Value = HandGripPositionOffset.Value;
         hand.LocalRotation.Value = HandGripRotationOffset.Value;
         var handObjectSlot = hand.AttachComponent<AvatarSocket>();
