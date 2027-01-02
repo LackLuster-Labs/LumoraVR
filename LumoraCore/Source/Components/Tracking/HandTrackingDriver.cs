@@ -65,6 +65,8 @@ public sealed class HandTrackingDriver : UserRootPart, IInputUpdateReceiver
         bool tracking = hand != null && hand.TryGetSocketPose(out position, out rotation);
         if (tracking && Slot.Parent is { } parent)
         {
+            // hand offset on the wrist pose (controller mode only, HandOffsetPose gates on the feed), so the avatar hand follows it
+            HandOffsetPose.Apply(Side.Value, ref position, ref rotation);
             var space = hand!.Wrist.TrackingSpace;
             var worldPosition = space?.Transform(position) ?? position;
             var worldRotation = space?.Transform(rotation) ?? rotation;

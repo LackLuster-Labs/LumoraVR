@@ -143,6 +143,9 @@ namespace Lumora.Core.Templates
             var controller = bodyNodes.AddSlot(isLeft ? "LeftController" : "RightController");
             var positioner = controller.AttachComponent<TrackedDeviceDriver>();
             positioner.PreferredNode.Value = isLeft ? BodyNode.LeftController : BodyNode.RightController;
+            // middleman touched this -lillypk
+            var offsetMiddleMan = controller.AddSlot("OffsetMiddleMan");
+            offsetMiddleMan.Persistent.Value = false;
 
             var pointer = controller.AttachComponent<UserspacePointer>();
             pointer.Side.Value = side;

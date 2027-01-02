@@ -239,6 +239,11 @@ public sealed class HandDevice : InputDevice, IEnumerable<HandFinger>
 
     public bool ControllerInHand { get; private set; }
 
+    // the runtime skeleton came from the headset cameras, not a controller. the only signal that
+    // tells free-hand tracking from a controller-emitted skeleton: ControllerInHand stays true on
+    // camera skeletons too (stand-in controller at the palm passes its distance check) -lillypk
+    public bool CameraHand { get; private set; }
+
     private readonly HandSegment[] _segments = new HandSegment[HandPoseSynth.SegmentCount];
     private readonly float3[] _scratchPositions = new float3[HandPoseSynth.SegmentCount];
     private readonly floatQ[] _scratchRotations = new floatQ[HandPoseSynth.SegmentCount];
@@ -373,6 +378,7 @@ public sealed class HandDevice : InputDevice, IEnumerable<HandFinger>
         if (!tracking)
         {
             Feed = HandFeed.None;
+            CameraHand = false;
             Confidence = 0f;
             GrabStrength = 0f;
             PinchStrength = 0f;
@@ -470,6 +476,7 @@ public sealed class HandDevice : InputDevice, IEnumerable<HandFinger>
         Confidence = confidence / joints.Length;
         TracksMetacarpals = true;
         Feed = HandFeed.RuntimeSkeleton;
+        CameraHand = cameraHand;
         UpdateHeldWrist(controllerInHand, settleWrist, deltaTime);
         SetTracking(true);
         RefreshHandSpace();
@@ -492,6 +499,7 @@ public sealed class HandDevice : InputDevice, IEnumerable<HandFinger>
         Confidence = SynthesizedConfidence;
         TracksMetacarpals = true;
         Feed = HandFeed.Synthesized;
+        CameraHand = false;
         SetTracking(true);
         RefreshHandSpace();
         MeasureStrengths();

@@ -210,6 +210,11 @@ public static class ListingTemplates
                 if (listingRow.Item is not ListingSlider item || !item.Interactable)
                     return;
                 float snapped = item.Snap(raw);
+                if (item.ApplyOnRelease)
+                {
+                    listingRow.Preview(item, snapped);
+                    return;
+                }
                 item.Write(snapped);
                 float applied = item.Read();
                 ListingStyle.SetText(value, item.Describe(applied));
@@ -220,6 +225,11 @@ public static class ListingTemplates
                     slider.UpdateHandleDrives();
                 }
             };
+            slider.Released += _ =>
+            {
+                if (listingRow.Item is ListingSlider { ApplyOnRelease: true, Interactable: true } item)
+                    listingRow.CommitPending(item);
+            };
             return listingRow;
         }
 
@@ -228,20 +238,58 @@ public static class ListingTemplates
             public required Text Label;
             public required Slider Bar;
             public required Text Value;
+            private ListingSlider? _pendingFor;
+            private float _pending;
+
+            public void Preview(ListingSlider item, float value)
+            {
+                _pendingFor = item;
+                _pending = value;
+                ListingStyle.SetText(Value, item.Describe(value));
+                float shown = Math.Clamp(value, item.Min, item.Max);
+                if (Bar.Value.Value != shown)
+                {
+                    Bar.Value.Value = shown;
+                    Bar.UpdateHandleDrives();
+                }
+            }
+
+            public void CommitPending(ListingSlider item)
+            {
+                if (!ReferenceEquals(_pendingFor, item))
+                    return;
+                float value = _pending;
+                _pendingFor = null;
+                item.Write(value);
+                float applied = item.Read();
+                ListingStyle.SetText(Value, item.Describe(applied));
+                float shown = Math.Clamp(applied, item.Min, item.Max);
+                if (Bar.Value.Value != shown)
+                {
+                    Bar.Value.Value = shown;
+                    Bar.UpdateHandleDrives();
+                }
+            }
 
             public override void Bind(ListingItem item)
             {
                 ListingStyle.SetText(Label, item.Label);
                 if (item is not ListingSlider slider)
                 {
+                    _pendingFor = null;
                     ListingStyle.SetText(Value, item.Detail);
                     return;
                 }
-                float current = slider.Read();
+                bool pending = ReferenceEquals(_pendingFor, slider);
+                if (!pending)
+                    _pendingFor = null;
+                float current = pending ? _pending : slider.Read();
                 ListingStyle.SetSlider(Bar, slider.Min, slider.Max, current);
                 ListingStyle.SetInteractable(Bar, item.Interactable);
                 ListingStyle.SetText(Value, slider.Describe(current));
             }
+
+            public override void Unbind() => _pendingFor = null;
         }
     }
 

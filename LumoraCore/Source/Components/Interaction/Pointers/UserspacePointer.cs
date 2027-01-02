@@ -94,7 +94,10 @@ public sealed class UserspacePointer : Component
 
         // child slot not this one, the beam has to leave from the world hands point at the tool holder and this slot
         // is the tracked controller -xlinka
-        _laserSlot = Slot.FindChild("Laser", recursive: false) ?? Slot.AddSlot("Laser");
+        // middleman touched this -lillypk
+        var laserParent = Slot.FindChild("OffsetMiddleMan", recursive: false) ?? Slot;
+        _laserSlot = laserParent.FindChild("Laser", recursive: false)
+            ?? Slot.FindChild("Laser", recursive: false) ?? laserParent.AddSlot("Laser");
         _laser = _laserSlot.GetComponent<InteractionBeam>() ?? _laserSlot.AttachComponent<InteractionBeam>();
         _laser.ControllerSide.Value = Side.Value;
         _laser.SetRole(InteractionBeam.Role.Userspace);
