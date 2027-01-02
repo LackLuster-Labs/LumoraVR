@@ -194,6 +194,27 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
         Passes.ElementsRemoving += OnPassesRemoving;
     }
 
+    private static bool UseStaticSurface => EngineSettings.ReduceFlashing && EngineSettings.StaticCustomMaterials;
+    private bool _lastStaticSurface;
+
+    public override void OnStart()
+    {
+        base.OnStart();
+        _lastStaticSurface = UseStaticSurface;
+        EngineSettings.Changed += OnAccessibilityChanged;
+    }
+
+    private void OnAccessibilityChanged()
+    {
+        bool enabled = UseStaticSurface;
+        if (_lastStaticSurface == enabled || IsDestroyed) return;
+        _lastStaticSurface = enabled;
+        World?.RunSynchronously(() =>
+        {
+            if (!IsDestroyed) ForceUpdate();
+        });
+    }
+
     protected override void UpdateMaterial(MaterialAsset asset)
     {
         _isUpdatingMaterial = true;
@@ -204,9 +225,16 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
             asset.SetFloat("RenderQueue", RenderQueue.Value);
 
             var shaderPath = ShaderPath.Value;
+            bool suppress = UseStaticSurface;
             if (!string.IsNullOrWhiteSpace(shaderPath))
             {
                 asset.SetCustomShader(shaderPath);
+            }
+            if (suppress)
+            {
+                // Keep the material's normal blend and culling behaviour, but use Lumora's
+                // shipped unlit shader instead of an arbitrary animated shader.
+                asset.SetCustomShader(MaterialVariantSource.UnlitFile(BlendMode.Value, Culling.Value));
             }
 
             var shaderAsset = Shader.Asset;
@@ -220,7 +248,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                 var validation = ValidateSource(shaderSource!);
                 if (validation.IsValid)
                 {
-                    if (string.IsNullOrWhiteSpace(shaderPath))
+                    if (!suppress && string.IsNullOrWhiteSpace(shaderPath))
                     {
                         asset.SetCustomShaderSource(WithModes(validation.CompileSource));
                         mainDraws = true;
@@ -240,8 +268,9 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
             if (!passesChecked)
                 CheckPasses(shaderSource, false);
             // before the values so a pass made now gets every one of them
-            asset.SetCustomPassSources(_passSources);
+            asset.SetCustomPassSources(suppress ? Array.Empty<string>() : _passSources);
 
+            // Engine shaders loaded by path still need their parameters, including UI textures.
             ApplyParameters(asset);
         }
         finally
@@ -737,11 +766,11 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                     asset.SetUniform(name, new float2x2(new float2(v.x, v.y), new float2(v.z, v.w)));
                     break;
                 case ShaderUniformType.Mat3:
-                {
-                    var m = param.Matrix();
-                    asset.SetUniform(name, new float3x3(m.c0.xyz, m.c1.xyz, m.c2.xyz));
-                    break;
-                }
+                    {
+                        var m = param.Matrix();
+                        asset.SetUniform(name, new float3x3(m.c0.xyz, m.c1.xyz, m.c2.xyz));
+                        break;
+                    }
                 case ShaderUniformType.Mat4:
                     asset.SetUniform(name, param.Matrix());
                     break;
@@ -1092,6 +1121,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
 
     public override void OnDestroy()
     {
+        EngineSettings.Changed -= OnAccessibilityChanged;
         Parameters.ElementsAdded -= OnParametersAdded;
         Parameters.ElementsRemoving -= OnParametersRemoving;
         Passes.ElementsAdded -= OnPassesAdded;

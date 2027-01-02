@@ -81,6 +81,8 @@ public partial class HeadOutput : Node
 
     public Quaternion CameraRotation => _camera?.GlobalTransform.Basis.GetRotationQuaternion() ?? Quaternion.Identity;
 
+    public Camera3D? CurrentCamera => _camera;
+
     public void Initialize(Camera3D camera)
     {
         _desktopCamera = camera;

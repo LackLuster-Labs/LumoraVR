@@ -57,7 +57,7 @@ internal sealed class SettingsRowFit
     public SettingsRowPlan Plan(SettingsFonts fonts, ListingItem item, float own)
     {
         float indent = IndentOf?.Invoke(item) ?? 0f, words = WordsWidth(own) - indent;
-        bool stacked = Stacks(own) || own >= 0f && !Fits(fonts.Medium, item.Label, SettingsMetrics.LabelSize, words);
+        bool stacked = Stacks(own) || own >= 0f && !Fits(fonts.Medium, item.Label, SettingsMetrics.RowLabelSize, words);
         return new SettingsRowPlan(stacked, stacked ? Inner - indent : words,
             own > 0f ? own : stacked ? Inner - indent : ControlWidth);
     }
@@ -77,7 +77,7 @@ internal sealed class SettingsRowFit
     }
 
     public SettingsRowWords Words(SettingsFonts fonts, string label, string hint, float width)
-        => new(Block(fonts.Medium, label, SettingsMetrics.LabelSize, width), Block(fonts.Body, hint, SettingsMetrics.HintSize, width));
+        => new(Block(fonts.Medium, label, SettingsMetrics.RowLabelSize, width), Block(fonts.Body, hint, SettingsMetrics.RowHintSize, width));
 
     // height of the text wrapped at that width
     public float Block(IAssetProvider<FontSet>? font, string text, float size, float width)
@@ -178,6 +178,19 @@ internal sealed class SettingsRowFit
         foreach (char c in text)
             width += c >= 0x1100 ? size * 0.95f : size * 0.52f;
         return width;
+    }
+
+    private float _textScale = 1f;
+
+    public bool UpdateTextScale()
+    {
+        if (_textScale == EngineSettings.TextScale) return false;
+        _textScale = EngineSettings.TextScale;
+        _lines.Clear();
+        _widths.Clear();
+        Measures++;
+        MarkStale();
+        return true;
     }
 
     public void MarkStale() => _stale = true;

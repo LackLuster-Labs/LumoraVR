@@ -1054,10 +1054,17 @@ public sealed partial class PeopleScreen
     }
 
     // the newest line stays in view only while the view sits on it, see ScrollFollow
+    private float _chatTextScale = 1f;
+
     private void TickChat()
     {
         if (_chatFollow == null || !_chatVisible || _pane != PaneView.Person || _tab != PersonTab.Chat)
             return;
+        if (_chatTextScale != EngineSettings.TextScale)
+        {
+            _chatTextScale = EngineSettings.TextScale;
+            _paneDirty = true;
+        }
         _chatFollow.Tick();
     }
 

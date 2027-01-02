@@ -167,11 +167,11 @@ public partial class SettingsApplier : Node
 		bool headset = HeadsetOwnsFrameTiming();
 		var post = new Lumora.Godot.Hooks.SkyEnvironment.PostSettings
 		{
-			Bloom = EngineSettings.Bloom,
+			Bloom = EngineSettings.ReduceFlashing ? 0f : EngineSettings.Bloom,
 			AmbientOcclusion = headset ? EngineSettings.AmbientOcclusionVR : EngineSettings.AmbientOcclusion,
 			ScreenSpaceReflections = EngineSettings.ScreenSpaceReflections,
 			ScreenSpaceIndirectLighting = headset ? EngineSettings.ScreenSpaceIndirectLightingVR : EngineSettings.ScreenSpaceIndirectLighting,
-			WorldPostOff = !EngineSettings.WorldPostProcessing,
+			WorldPostOff = EngineSettings.ReduceFlashing || !EngineSettings.WorldPostProcessing,
 		};
 		int aoQuality = headset ? EngineSettings.AmbientOcclusionQualityVR : EngineSettings.AmbientOcclusionQuality;
 		int ssilQuality = headset ? EngineSettings.IndirectLightingQualityVR : EngineSettings.IndirectLightingQuality;

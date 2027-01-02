@@ -84,7 +84,7 @@ public sealed class WidgetPanel : Component
 
         ApplyCanvasSize(CanvasSize.Value);
 
-        _ = _bodySlot.GetComponent<Canvas>() ?? _bodySlot.AttachComponent<Canvas>();
+        (_bodySlot.GetComponent<Canvas>() ?? _bodySlot.AttachComponent<Canvas>()).FollowTextScale = true;
 
         return this;
     }

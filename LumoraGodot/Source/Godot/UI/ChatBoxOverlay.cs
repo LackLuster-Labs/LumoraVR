@@ -98,8 +98,10 @@ public partial class ChatBoxOverlay : CanvasLayer
         // share of the window at any size
         var window = viewport.GetVisibleRect().Size;
         float design = Lumora.Core.SteamDeckPlatform.IsSteamDeck ? HandheldDesignHeight : DesignHeight;
-        float scale = Mathf.Clamp(window.Y / design, 0.3f, 3f);
+        float scale = Mathf.Clamp(window.Y / design, 0.3f, 3f) * Lumora.Core.EngineSettings.TextScale;
         var canvas = box.CanvasSize;
+        float available = Mathf.Max(1f, window.Y * (1f - Lumora.Core.Input.KeyboardLift.Share));
+        scale = Mathf.Min(scale, Mathf.Min(window.X / (canvas.x + Margin * 2f), available / (canvas.y + Margin * 2f)));
         var size = new Vector2(canvas.x * scale, canvas.y * scale);
         // raised over a phone keyboard, the reported rect below moves with it so the pointer follows
         var position = new Vector2(Margin * scale, window.Y - Margin * scale - size.Y - Lumora.Core.Input.KeyboardLift.Share * window.Y);

@@ -56,6 +56,7 @@ public partial class LumoraEngineRunner : Node
 
 	// CORE SYSTEMS
 	private Lumora.Core.Engine _engine = null!;
+	private readonly Lumora.Source.Godot.UI.SoundArrows _soundArrows = new();
 	private HeadOutput _headOutput = null!;
 	private Lumora.Source.Godot.UI.DashScreenOverlay _dashOverlay = null!;
 	private Lumora.Source.Godot.UI.ChatBoxOverlay _chatOverlay = null!;
@@ -2253,6 +2254,8 @@ public partial class LumoraEngineRunner : Node
 		_chatOverlay?.Tick(_engine);
 		_loadingOverlay?.Tick(_engine);
 		_noticeOverlay?.Tick(_engine);
+		ViewportReadings.FollowCamera(_headOutput?.CurrentCamera, telemetry, Lumora.Core.EngineSettings.ReduceFlashing);
+		_soundArrows.Tick(_headOutput?.CurrentCamera, _engine?.WorldManager?.FocusedWorld?.Audio);
 #if GODOT_PC
 		if (ShouldUseSteam())
 			SteamDeckBridge.Tick(_inputInterface, GetViewport());
@@ -2836,7 +2839,6 @@ public partial class LumoraEngineRunner : Node
 		{
 			var main = Readings(viewport);
 			main.Passes = true;
-			ViewportReadings.FollowCamera(GetViewport()?.GetCamera3D());
 			for (int pass = 0; pass < ViewportReadings.PassCount; pass++)
 				_gpuPassBuffer[pass] = main.PassMs(pass);
 			renderCpuMs = main.CpuMs;
@@ -3332,6 +3334,7 @@ public partial class LumoraEngineRunner : Node
 
 	public override void _ExitTree()
 	{
+		ViewportReadings.ReleaseCamera();
 		_mainThreadStages?.Dispose();
 		_mainThreadStages = null;
 		if (DiscordManager.ExitAfterHandoff)

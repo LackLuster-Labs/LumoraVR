@@ -362,7 +362,7 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
             return float.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) && float.IsFinite(parsed) ? parsed : null;
         }
 
-        private float WidthOf(string words) => MathF.Min(ValueMost, Shell.Fit.MeasureWidth(Value.Font.Target, words, ValueSize) + 2f);
+        private float WidthOf(string words) => MathF.Min(ValueMost, Shell.Fit.MeasureWidth(Value.Font.Target, words, ValueSize * EngineSettings.TextScale) + 2f);
 
         private float SideWidth(ListingSlider slider)
         {

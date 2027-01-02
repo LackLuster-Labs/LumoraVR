@@ -15,9 +15,9 @@ internal static class SessionChatMetrics
     public const float PadX = PeopleMetrics.BubblePadX;
     public const float PadY = PeopleMetrics.BubblePadY;
     public const float MetaHeight = PeopleMetrics.BubbleMetaHeight;
-    public const float NameHeight = 18f;
-    public const float NameFont = DashTheme.FontSmall;
-    public const float TextFont = PeopleMetrics.BubbleFont;
+    public static float NameHeight => 18f * EngineSettings.TextScale;
+    public static float NameFont => DashTheme.FontSmall * EngineSettings.TextScale;
+    public static float TextFont => PeopleMetrics.BubbleFont;
     public const float MetaFont = BigWords.Least;
     public const float Share = PeopleMetrics.BubbleShare;
     public const float MinBubble = 84f;
@@ -77,7 +77,7 @@ internal sealed class SessionChatLineTemplate : ListingRowTemplate
         var bubble = SettingsUI.Child(row, "Bubble", float2.Zero, new float2(0f, 1f),
             new float2(SessionChatMetrics.Inset, 0f), new float2(SessionChatMetrics.Inset + 100f, 0f));
         var panel = SettingsUI.Panel(bubble, PeopleChatPaint.Theirs, DashTheme.Outline, DashTheme.RadiusCard);
-        var text = SettingsUI.Label(bubble, "Text", _fonts.Body, SessionChatMetrics.TextFont, DashTheme.Text,
+        var text = SettingsUI.Label(bubble, "Text", _fonts.Body, DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Left, float2.Zero, float2.One,
             new float2(SessionChatMetrics.PadX, SessionChatMetrics.PadY + SessionChatMetrics.MetaHeight),
             new float2(-SessionChatMetrics.PadX, -SessionChatMetrics.PadY));
@@ -92,15 +92,21 @@ internal sealed class SessionChatLineTemplate : ListingRowTemplate
             new float2(-SessionChatMetrics.PadX, SessionChatMetrics.PadY - 2f + SessionChatMetrics.MetaHeight));
         meta.HitTarget.Value = false;
         // name sized to its words so only the name opens the profile, not the whole top of the bubble
-        var name = SettingsUI.Label(bubble, "Name", _fonts.Medium, SessionChatMetrics.NameFont, DashTheme.Text,
+        var name = SettingsUI.Label(bubble, "Name", _fonts.Medium, DashTheme.FontSmall, DashTheme.Text,
             TextHorizontalAlignment.Left, new float2(0f, 1f), new float2(0f, 1f),
             new float2(SessionChatMetrics.PadX, -(SessionChatMetrics.PadY + SessionChatMetrics.NameHeight)),
             new float2(SessionChatMetrics.PadX + 40f, -SessionChatMetrics.PadY));
         name.RichText.Value = false;
         return new LineRow
         {
-            Bubble = SettingsUI.Rect(bubble), Panel = panel, Text = text, TextRect = SettingsUI.Rect(text.Slot), Meta = meta,
-            Name = name, NameRect = SettingsUI.Rect(name.Slot), Link = ProfileLink.On(name),
+            Bubble = SettingsUI.Rect(bubble),
+            Panel = panel,
+            Text = text,
+            TextRect = SettingsUI.Rect(text.Slot),
+            Meta = meta,
+            Name = name,
+            NameRect = SettingsUI.Rect(name.Slot),
+            Link = ProfileLink.On(name),
         };
     }
 

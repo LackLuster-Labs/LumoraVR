@@ -260,7 +260,7 @@ internal sealed class SessionChatPanel : IKeyboardPlacement
             _lookAccum = 0f;
 
         float width = ViewWidth();
-        int fonts = FontGeneration();
+        int fonts = System.HashCode.Combine(FontGeneration(), EngineSettings.TextScale);
         bool stale = _chat == null ? _shownVersion != -2 : _chat.Version != _shownVersion;
         if (stale || MathF.Abs(width - _shownWidth) > 0.5f || fonts != _shownFonts
             || look && (BlockedCount() != _shownBlocked || TypingLabel() != _shownTyping))

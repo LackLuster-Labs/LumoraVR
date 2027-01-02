@@ -38,24 +38,7 @@ public sealed partial class SettingsScreen
             AddPage(path, SpeakersPath, "stream-audio", "Settings.Page.StreamSound".AsLocale("Streaming"),
                 "Settings.Page.StreamSound.Blurb".AsLocale("Sound you stream into a world"));
 
-        Header(path, "Volume", "Settings.Audio.Section.Volume".AsLocale("Volume"));
-        // master = gain on the mixer's output device. the four below are per-group gains AudioOutput applies by
-        // purpose, so a loud video can be turned down alone
-        Volume(path, "volume", "Settings.Audio.MasterVolume".AsLocale("Master Volume"), SettingsCatalog.MasterVolume,
-            () => EngineSettings.MasterVolume, v => EngineSettings.MasterVolume = v,
-            () => EngineSettings.MasterMuted, v => EngineSettings.MasterMuted = v);
-        Volume(path, "sfxvolume", "Settings.Audio.SoundEffectVolume".AsLocale("Sound Effects"), SettingsCatalog.SoundEffectVolume,
-            () => EngineSettings.SoundEffectVolume, v => EngineSettings.SoundEffectVolume = v,
-            () => EngineSettings.SoundEffectMuted, v => EngineSettings.SoundEffectMuted = v);
-        Volume(path, "mediavolume", "Settings.Audio.MultimediaVolume".AsLocale("Multimedia"), SettingsCatalog.MultimediaVolume,
-            () => EngineSettings.MultimediaVolume, v => EngineSettings.MultimediaVolume = v,
-            () => EngineSettings.MultimediaMuted, v => EngineSettings.MultimediaMuted = v);
-        Volume(path, "voicevolume", "Settings.Audio.VoiceVolume".AsLocale("Voice"), SettingsCatalog.VoiceVolume,
-            () => EngineSettings.VoiceVolume, v => EngineSettings.VoiceVolume = v,
-            () => EngineSettings.VoiceMuted, v => EngineSettings.VoiceMuted = v);
-        Volume(path, "uivolume", "Settings.Audio.UIVolume".AsLocale("Interface"), SettingsCatalog.UIVolume,
-            () => EngineSettings.UIVolume, v => EngineSettings.UIVolume = v,
-            () => EngineSettings.UIMuted, v => EngineSettings.UIMuted = v);
+        AddVolumeControls(path);
 
         BuildMicrophonePage();
         BuildListeningPage();
@@ -421,5 +404,27 @@ public sealed partial class SettingsScreen
             BuildStreamDeviceChoices();
             _entryView?.RefreshValues();
         };
+    }
+
+    private void AddVolumeControls(string path)
+    {
+        Header(path, "Volume", "Settings.Audio.Section.Volume".AsLocale("Volume"));
+        // master = gain on the mixer's output device. the four below are per-group gains AudioOutput applies by
+        // purpose, so a loud video can be turned down alone
+        Volume(path, "volume", "Settings.Audio.MasterVolume".AsLocale("Master Volume"), SettingsCatalog.MasterVolume,
+            () => EngineSettings.MasterVolume, v => EngineSettings.MasterVolume = v,
+            () => EngineSettings.MasterMuted, v => EngineSettings.MasterMuted = v);
+        Volume(path, "sfxvolume", "Settings.Audio.SoundEffectVolume".AsLocale("Sound Effects"), SettingsCatalog.SoundEffectVolume,
+            () => EngineSettings.SoundEffectVolume, v => EngineSettings.SoundEffectVolume = v,
+            () => EngineSettings.SoundEffectMuted, v => EngineSettings.SoundEffectMuted = v);
+        Volume(path, "mediavolume", "Settings.Audio.MultimediaVolume".AsLocale("Multimedia"), SettingsCatalog.MultimediaVolume,
+            () => EngineSettings.MultimediaVolume, v => EngineSettings.MultimediaVolume = v,
+            () => EngineSettings.MultimediaMuted, v => EngineSettings.MultimediaMuted = v);
+        Volume(path, "voicevolume", "Settings.Audio.VoiceVolume".AsLocale("Voice"), SettingsCatalog.VoiceVolume,
+            () => EngineSettings.VoiceVolume, v => EngineSettings.VoiceVolume = v,
+            () => EngineSettings.VoiceMuted, v => EngineSettings.VoiceMuted = v);
+        Volume(path, "uivolume", "Settings.Audio.UIVolume".AsLocale("Interface"), SettingsCatalog.UIVolume,
+            () => EngineSettings.UIVolume, v => EngineSettings.UIVolume = v,
+            () => EngineSettings.UIMuted, v => EngineSettings.UIMuted = v);
     }
 }

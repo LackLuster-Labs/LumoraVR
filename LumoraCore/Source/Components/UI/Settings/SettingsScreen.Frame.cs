@@ -137,6 +137,8 @@ public sealed partial class SettingsScreen
         float width = MathF.Floor(FrameWidth());
         if (width <= 0f)
             return;
+        if (_rowFit.UpdateTextScale())
+            _sidebarView?.Refresh();
         if (width != _framed)
         {
             _framed = width;

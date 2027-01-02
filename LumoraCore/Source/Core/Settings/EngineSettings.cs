@@ -41,6 +41,41 @@ public static class EngineSettings
         set => SetValue(ref _stickLookSpeed, SettingsCatalog.StickLookSpeed.Clamp(value));
     }
 
+    private static bool _reduceFlashing;
+    public static bool ReduceFlashing
+    {
+        get => _reduceFlashing;
+        set => SetValue(ref _reduceFlashing, value);
+    }
+
+    private static bool _staticCustomMaterials = true;
+    public static bool StaticCustomMaterials
+    {
+        get => _staticCustomMaterials;
+        set => SetValue(ref _staticCustomMaterials, value);
+    }
+
+    private static bool _voiceSoundArrows;
+    public static bool VoiceSoundArrows
+    {
+        get => _voiceSoundArrows;
+        set => SetValue(ref _voiceSoundArrows, value);
+    }
+
+    private static bool _worldSoundArrows;
+    public static bool WorldSoundArrows
+    {
+        get => _worldSoundArrows;
+        set => SetValue(ref _worldSoundArrows, value);
+    }
+
+    private static bool _monoAudio;
+    public static bool MonoAudio
+    {
+        get => _monoAudio;
+        set => SetValue(ref _monoAudio, value);
+    }
+
     private static bool _invertStickLook;
     public static bool InvertStickLook
     {
@@ -1313,6 +1348,27 @@ public static class EngineSettings
     }
 
     // degrees per snap. small = smoother but more flicks, large = the comfort option
+    private static float _textScale = 1f;
+    public static float TextScale
+    {
+        get => _textScale;
+        set => SetValue(ref _textScale, SettingsCatalog.TextScale.Clamp(value));
+    }
+
+    private static float _cursorScale = 1f;
+    public static float CursorScale
+    {
+        get => _cursorScale;
+        set => SetValue(ref _cursorScale, SettingsCatalog.CursorScale.Clamp(value));
+    }
+
+    private static float _audioBalance = 0f;
+    public static float AudioBalance
+    {
+        get => _audioBalance;
+        set => SetValue(ref _audioBalance, SettingsCatalog.AudioBalance.Clamp(value));
+    }
+
     private static float _snapTurnAngle = 45f;
     public static float SnapTurnAngle
     {
@@ -1964,6 +2020,11 @@ public static class EngineSettings
     private const string KeyMouseSensitivity = "Engine.Input.MouseSensitivity";
     private const string KeyMouseSmoothing = "Engine.Input.MouseSmoothing";
     private const string KeyStickLookSpeed = "Engine.Input.StickLookSpeed";
+    private const string KeyReduceFlashing = "Engine.Accessibility.ReduceFlashing";
+    private const string KeyStaticCustomMaterials = "Engine.Accessibility.StaticCustomMaterials";
+    private const string KeyVoiceSoundArrows = "Engine.Accessibility.VoiceSoundArrows";
+    private const string KeyWorldSoundArrows = "Engine.Accessibility.WorldSoundArrows";
+    private const string KeyMonoAudio = "Engine.Accessibility.MonoAudio";
     private const string KeyInvertStickLook = "Engine.Input.InvertStickLook";
     private const string KeyLaserSmoothing = "Engine.Input.LaserSmoothing";
     private const string KeyTrackerSmoothingHands = "Engine.Tracking.SmoothingHands";
@@ -2133,6 +2194,9 @@ public static class EngineSettings
     private const string KeyHeadsetAntiAliasing = "Engine.Video.HeadsetAntiAliasing";
     private const string KeyFoveatedRendering = "Engine.Video.FoveatedRendering";
     private const string KeyTurnMode = "Engine.Comfort.TurnMode";
+    private const string KeyTextScale = "Engine.Accessibility.TextScale";
+    private const string KeyCursorScale = "Engine.Accessibility.CursorScale";
+    private const string KeyAudioBalance = "Engine.Accessibility.AudioBalance";
     private const string KeySnapTurnAngle = "Engine.Comfort.SnapTurnAngle";
     private const string KeySmoothTurnSpeed = "Engine.Comfort.SmoothTurnSpeed";
     private const string KeyFreeHandTankControls = "Engine.Comfort.FreeHandTankControls";
@@ -2273,7 +2337,7 @@ public static class EngineSettings
         KeyVideoMaxHeight, KeyCreateCloudVariablesOnImport,
         KeyDesktopFollowCursor, KeyDesktopBrightness, KeyScreenShareQuality,
         KeyViewZoom, KeyViewZoomMin, KeyViewZoomMax, KeyViewZoomToggles, KeyViewZoomKeeps, KeyFreeLookToggles,
-        KeyTurnMode, KeySnapTurnAngle, KeySmoothTurnSpeed, KeyFreeHandTankControls, KeyStillWithBothHandsBusy, KeyMovementDirection, KeyHandGrabMode, KeyHandPosesOnItems, KeyPhysicsGrab,
+        KeyTurnMode, KeyTextScale, KeyCursorScale, KeyAudioBalance, KeyReduceFlashing, KeyStaticCustomMaterials, KeyVoiceSoundArrows, KeyWorldSoundArrows, KeyMonoAudio, KeySnapTurnAngle, KeySmoothTurnSpeed, KeyFreeHandTankControls, KeyStillWithBothHandsBusy, KeyMovementDirection, KeyHandGrabMode, KeyHandPosesOnItems, KeyPhysicsGrab,
         KeyReticleStyle, KeyGizmoControls, KeyReticleSize, KeyReticleThickness,
         KeyHotbarPosition, KeyHotbarAlign, KeyHotbarSpacing,
         KeyImperialUnits, KeyTooltips, KeyTooltipDelay, KeyScrollSpeed, KeyDashDistance, KeyDashHeight, KeyDashSize, KeyDashTilt, KeyDashPitch,
@@ -2373,6 +2437,11 @@ public static class EngineSettings
             _mouseSensitivity = SettingsCatalog.MouseSensitivity.Clamp(Settings.ReadValue(KeyMouseSensitivity, _mouseSensitivity));
             _mouseSmoothing = SettingsCatalog.MouseSmoothing.Clamp(Settings.ReadValue(KeyMouseSmoothing, _mouseSmoothing));
             _stickLookSpeed = SettingsCatalog.StickLookSpeed.Clamp(Settings.ReadValue(KeyStickLookSpeed, _stickLookSpeed));
+            _reduceFlashing = Settings.ReadValue(KeyReduceFlashing, _reduceFlashing);
+            _staticCustomMaterials = Settings.ReadValue(KeyStaticCustomMaterials, _staticCustomMaterials);
+            _voiceSoundArrows = Settings.ReadValue(KeyVoiceSoundArrows, _voiceSoundArrows);
+            _worldSoundArrows = Settings.ReadValue(KeyWorldSoundArrows, _worldSoundArrows);
+            _monoAudio = Settings.ReadValue(KeyMonoAudio, _monoAudio);
             _invertStickLook = Settings.ReadValue(KeyInvertStickLook, _invertStickLook);
             _laserSmoothing = SettingsCatalog.LaserSmoothing.Clamp(Settings.ReadValue(KeyLaserSmoothing, _laserSmoothing));
             _trackerSmoothingHands = SettingsCatalog.TrackerSmoothing.Clamp(Settings.ReadValue(KeyTrackerSmoothingHands, _trackerSmoothingHands));
@@ -2585,6 +2654,9 @@ public static class EngineSettings
             _headsetAntiAliasing = SnapAntiAliasing(Settings.ReadValue(KeyHeadsetAntiAliasing, _headsetAntiAliasing));
             _foveatedRendering = System.Math.Clamp(Settings.ReadValue(KeyFoveatedRendering, _foveatedRendering), 0, 3);
             _turnMode = ReadEnum(KeyTurnMode, _turnMode);
+            _textScale = SettingsCatalog.TextScale.Clamp(Settings.ReadValue(KeyTextScale, _textScale));
+            _cursorScale = SettingsCatalog.CursorScale.Clamp(Settings.ReadValue(KeyCursorScale, _cursorScale));
+            _audioBalance = SettingsCatalog.AudioBalance.Clamp(Settings.ReadValue(KeyAudioBalance, _audioBalance));
             _snapTurnAngle = SettingsCatalog.SnapTurnAngle.Clamp(Settings.ReadValue(KeySnapTurnAngle, _snapTurnAngle));
             _smoothTurnSpeed = SettingsCatalog.SmoothTurnSpeed.Clamp(Settings.ReadValue(KeySmoothTurnSpeed, _smoothTurnSpeed));
             _freeHandTankControls = Settings.ReadValue(KeyFreeHandTankControls, _freeHandTankControls);
@@ -2709,6 +2781,11 @@ public static class EngineSettings
         yield return (KeyMouseSensitivity, Text(_mouseSensitivity));
         yield return (KeyMouseSmoothing, Text(_mouseSmoothing));
         yield return (KeyStickLookSpeed, Text(_stickLookSpeed));
+        yield return (KeyReduceFlashing, Text(_reduceFlashing));
+        yield return (KeyStaticCustomMaterials, Text(_staticCustomMaterials));
+        yield return (KeyVoiceSoundArrows, Text(_voiceSoundArrows));
+        yield return (KeyWorldSoundArrows, Text(_worldSoundArrows));
+        yield return (KeyMonoAudio, Text(_monoAudio));
         yield return (KeyInvertStickLook, Text(_invertStickLook));
         yield return (KeyLaserSmoothing, Text(_laserSmoothing));
         yield return (KeyTrackerSmoothingHands, Text(_trackerSmoothingHands));
@@ -2873,6 +2950,9 @@ public static class EngineSettings
         yield return (KeyHeadsetAntiAliasing, Text(_headsetAntiAliasing));
         yield return (KeyFoveatedRendering, Text(_foveatedRendering));
         yield return (KeyTurnMode, _turnMode.ToString());
+        yield return (KeyTextScale, Text(_textScale));
+        yield return (KeyCursorScale, Text(_cursorScale));
+        yield return (KeyAudioBalance, Text(_audioBalance));
         yield return (KeySnapTurnAngle, Text(_snapTurnAngle));
         yield return (KeySmoothTurnSpeed, Text(_smoothTurnSpeed));
         yield return (KeyFreeHandTankControls, Text(_freeHandTankControls));

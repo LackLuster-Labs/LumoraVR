@@ -975,8 +975,26 @@ public sealed class WorldAudioManager : IDisposable
     }
 
     // every voice every frame, a grabbed emitter moves with no member change so a change pass would miss it -xlinka
+    // World update writes listener-relative directions. The renderer never reads live slots.
+    public readonly record struct SoundCue(float3 Direction, bool Voice);
+    private readonly List<SoundCue> _pendingCues = new();
+    private readonly List<SoundCue> _publishedCues = new();
+    private long _cueTime;
+
+    public void ReadSoundCues(List<SoundCue> target)
+    {
+        target.Clear();
+        lock (_publishedCues)
+            if (Environment.TickCount64 - _cueTime < 300)
+                target.AddRange(_publishedCues);
+    }
+
     private void UpdateOutputs(float seconds)
     {
+        bool show = HasPrimaryEar && _world.Focus == World.WorldFocus.Focused;
+        bool voices = show && EngineSettings.VoiceSoundArrows;
+        bool sounds = show && EngineSettings.WorldSoundArrows;
+        _pendingCues.Clear();
         for (int i = _outputs.Count - 1; i >= 0; i--)
         {
             var output = _outputs[i];
@@ -1006,8 +1024,25 @@ public sealed class WorldAudioManager : IDisposable
                 continue;
             }
 
-            output.Voice.Update(output.BuildParams(seconds));
-            BuildOutputChain(output, output.Voice);
+            var parameters = output.BuildParams(seconds);
+            var emitter = output.Voice;
+            emitter.Update(parameters);
+            BuildOutputChain(output, emitter);
+            var group = output.MixGroup.Value;
+            bool voice = group == AudioMixGroup.Voice;
+            emitter.TrackDirection = (voice ? voices : sounds && group != AudioMixGroup.UI)
+                && parameters.Spatialize && parameters.SpatialBlend > 0f && parameters.Volume > 0f;
+            if (!emitter.TrackDirection || !emitter.RecentlyHeard) continue;
+            var offset = parameters.Position - LastPrimaryEarPosition;
+            if (offset.LengthSquared > 0.0001f && float.IsFinite(offset.LengthSquared))
+                _pendingCues.Add(new SoundCue(LastPrimaryEarRotation.Inverse * offset, voice));
+        }
+        if (_pendingCues.Count == 0 && _cueTime == 0) return;
+        lock (_publishedCues)
+        {
+            _publishedCues.Clear();
+            _publishedCues.AddRange(_pendingCues);
+            _cueTime = _pendingCues.Count == 0 ? 0 : Environment.TickCount64;
         }
     }
 
